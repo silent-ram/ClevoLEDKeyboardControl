@@ -16,15 +16,17 @@ Klyra 是 [ClevoLEDKeyboardControl](https://github.com/silent-ram/ClevoLEDKeyboa
 
 ## 开始使用
 
-当前仓库先开放源码。可以[从源码构建](docs/contributing/build.md)，或在[发布页](https://github.com/silent-ram/Klyra/releases)查看是否已有安装包。需要经典版的用户可以继续使用 [v3.6.0](https://github.com/silent-ram/ClevoLEDKeyboardControl/releases/tag/v3.6.0)。
+**[下载 Windows x64 安装包](https://github.com/silent-ram/Klyra/releases/latest/download/KlyraSetup.exe)** · [查看正式版与完整 ZIP](https://github.com/silent-ram/Klyra/releases/latest) · [从源码构建](docs/contributing/build.md)
+
+首次安装请先确认机型支持单区 RGB，并已安装对应的 Control Center。安装包未做代码签名，发布页提供 SHA-256 校验文件。仍需经典版时可下载 [v3.6.0](https://github.com/silent-ram/ClevoLEDKeyboardControl/releases/tag/v3.6.0)。
 
 | 使用方式 | 操作 |
 | --- | --- |
 | 先看效果 | 在 Windows x64 构建包中打开 `KlyraPreview.exe`。仅在窗口预览，不保存偏好、不控制键盘、不发送统计 |
-| 控制键盘 | 运行 `KlyraSetup.exe`。安装键盘服务需要 Windows 管理员授权 |
+| 控制键盘 | 运行 `KlyraSetup.exe`，选择桌面快捷方式、开机自启动和安装后打开，再确认 Windows 管理员授权 |
 | 从经典版升级 | 先看[迁移范围](docs/klyra/migration.md)。安装器会移除原服务，保留配置，再安装 Klyra。部分规则需重新设置 |
 
-支持 Windows 10 / 11 x64 和兼容的 Clevo 单区 RGB 键盘。请先安装机型对应的 Control Center。厂商驱动由设备厂商提供。单区键盘同一时刻整板显示一种颜色，多色效果按时间切换。
+支持 Windows 10 / 11 x64 和兼容的 Clevo 单区 RGB 键盘。厂商驱动需自行安装。单区键盘同一时刻整板显示一种颜色，多色效果按时间切换。
 
 ## 一次设置，随声音切换
 

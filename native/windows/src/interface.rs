@@ -169,7 +169,7 @@ impl Preferences {
     pub fn load(root: &Path) -> Self {
         let saved = config(&crate::data_paths::read_path(root, FILE)).unwrap_or_default();
         let existing = crate::data_paths::read_path(root, crate::data_paths::PROFILE).is_file();
-        let old = if existing {
+        let old = if existing || crate::data_paths::clean_start(root) {
             Value::Null
         } else {
             config(&crate::data_paths::old_root(root).join("ui-state.json")).unwrap_or_default()

@@ -460,7 +460,8 @@ impl Profile {
         }
         p.typing = v["TypingPulse"]["Enabled"] == true;
         p.notifications = v["NotificationFlash"]["Enabled"] == true;
-        if v["IdleDim"]["Enabled"] == false {
+        // Dimming without turning off must never become an off timer.
+        if v["IdleDim"].is_object() {
             p.idle_minutes = 0;
         }
         p.brightness = if old.active { old.peak } else { old.brightness };
@@ -486,7 +487,8 @@ impl Profile {
             .take(clevo_engine::flow::MAX_COLORS)
             .collect::<Vec<_>>();
         p.music_color = Some(palette.first().copied().unwrap_or(p.color));
-        if e["Music"]["SpectrumColors"] == false {
+        // Classic 3.6.0 saves Colors without a SpectrumColors field.
+        if !palette.is_empty() && e["Music"]["SpectrumColors"] != true {
             p.paint = if palette.len() > 1 {
                 Paint::List
             } else {
@@ -558,6 +560,7 @@ impl Profile {
                     Some("AlbumDominant" | "AlbumPalette")
                 ) || matches!(b["ColorSource"].as_u64(), Some(1 | 2))
                 {
+                    p.fallback = p.paint;
                     p.paint = if b["ColorSource"] == "AlbumPalette" || b["ColorSource"] == 2 {
                         Paint::Palette
                     } else {
@@ -619,7 +622,7 @@ impl Store {
             Self::read(&profile)?;
         } else if backup.try_exists()? {
             Self::read(&backup)?;
-        } else if classic {
+        } else if classic && !data_paths::clean_start(&self.local_dir()) {
             let old = config::load()?;
             let migrated = Profile::import(&old);
             if Profile::parse(&migrated.to_json())? != migrated {
@@ -702,7 +705,11 @@ impl Store {
             Ok(p) => Ok((p, false)),
             Err(e) if e.kind() == io::ErrorKind::Unsupported => Err(e),
             Err(e) if e.kind() == io::ErrorKind::NotFound && !self.backup().exists() => {
-                self.import_once(&config::load()?)
+                if data_paths::clean_start(&self.local_dir()) {
+                    self.import_once(&Value::Null)
+                } else {
+                    self.import_once(&config::load()?)
+                }
             }
             Err(_) => {
                 let mut p = Self::read(&self.backup()).map_err(|_| invalid())?;
@@ -744,15 +751,19 @@ impl Store {
 #[cfg(test)]
 mod tests {
     use super::*;
-    // Opt-in: imports the real Classic 3.6.0 file on this PC and checks the
-    // values an upgrade test wrote into it. Ignored unless the file exists,
-    // so it never touches a machine without Classic.
+    // Keep the initial upgrade rehearsal reproducible after the user's
+    // real Classic settings have been restored.
     #[test]
-    #[ignore = "Read-only import of the Classic settings present on a test PC"]
-    fn a_real_classic_installation_imports_its_marked_values() -> io::Result<()> {
-        let file = PathBuf::from(env::var_os("ProgramData").ok_or(io::ErrorKind::NotFound)?)
-            .join(r"ClevoLEDKeyboardControl\settings.json");
-        let old: Value = serde_json::from_slice(&fs::read(&file)?)?;
+    fn classic_upgrade_imports_all_marked_values() -> io::Result<()> {
+        let old = json!({
+            "Enabled":true, "OperatingMode":"Lighting", "Brightness":42,
+            "TypingPulse":{"Enabled":true}, "NotificationFlash":{"Enabled":true},
+            "IdleDim":{"Enabled":true,"TurnOff":true,"AfterSeconds":90},
+            "Effect":{"Type":"Breathing","Color":"#12ABCD","Music":{
+                "CustomPresets":[{"Name":"Upgrade Test Palette","Colors":["#AABBCC","#779955","#123456"]}],
+                "PlayerBinding":{"Enabled":true,"ProcessName":"upgrade-test-player"}
+            }}
+        });
         let p = Profile::import(&old);
         assert_eq!(p.lights.brightness, 42);
         assert_eq!(p.lights.rest, Rest::Breathe);
@@ -761,12 +772,41 @@ mod tests {
         assert!(p.lights.typing && p.lights.notifications);
         assert_eq!(p.lights.idle_minutes, 2, "90 s rounds up to whole minutes");
         // Names are capped at 16 characters on import.
-        assert_eq!(p.palettes.iter().map(|v| v.name.as_str()).collect::<Vec<_>>(), ["Upgrade Test Pal"]);
+        assert_eq!(
+            p.palettes
+                .iter()
+                .map(|v| v.name.as_str())
+                .collect::<Vec<_>>(),
+            ["Upgrade Test Pal"]
+        );
         assert_eq!(p.palettes[0].colors, [0xaabbcc, 0x779955, 0x123456]);
         let player = p.player.as_ref().expect("bound player");
         assert_eq!(player.name, "upgrade-test-player");
         // The round trip through the stored form must not lose anything.
         assert_eq!(Profile::parse(&p.to_json())?, p);
+        Ok(())
+    }
+    #[test]
+    #[ignore = "Read-only conversion of Classic settings on a test PC"]
+    fn installed_classic_settings_roundtrip_without_modifying_the_source() -> io::Result<()> {
+        let old = config::load()?;
+        let p = Profile::import(&old);
+        let music = &old["Effect"]["Music"];
+        if old["Brightness"].is_number() && music.is_object() {
+            let active = old["Enabled"] != false
+                && (old["OperatingMode"] == "Music" || old["OperatingMode"] == 1);
+            let expected = if active {
+                music["PeakBrightness"]
+                    .as_u64()
+                    .unwrap_or(100)
+                    .clamp(music["BaseBrightness"].as_u64().unwrap_or(30).min(100), 100)
+            } else {
+                old["Brightness"].as_u64().unwrap_or(70).min(100)
+            };
+            assert_eq!(u64::from(p.lights.brightness), expected);
+        }
+        // Do not log personal settings, paths or application names on failure.
+        assert!(Profile::parse(&p.to_json())? == p);
         Ok(())
     }
     #[test]
@@ -854,7 +894,58 @@ mod tests {
         assert_eq!(active.rest, Rest::Heartbeat);
     }
     #[test]
-    fn classic_settings_convert_in_memory_and_preserve_custom_palettes() {        let old = json!({"Enabled":true,"OperatingMode":"Music","Brightness":72,"Effect":{"Type":"Rainbow","Color":"#12ABCD","Music":{"PeakBrightness":80,"BaseBrightness":31,"SpectrumColors":false,"Colors":["#ff0000","#00ff00"],"PlayerBinding":{"Enabled":true,"ProcessName":"Player","ExecutablePath":"C:\\Player.exe","IncludeChildProcesses":false},"CustomPresets":[{"Name":"柔光","Colors":["#aabbcc","#779955"]}]}}});
+    fn classic_360_colors_remain_selected_with_or_without_cover_art() {
+        use clevo_engine::flow::{effective_paint, COVER_COLORS};
+        let mut data = json!({"Enabled":true,"OperatingMode":"Music","Brightness":70,
+            "Effect":{"Type":"Rainbow","Music":{"ResponseMode":"LevelColor",
+            "Colors":["#42AECC"],"PlayerBinding":{"Enabled":true,"ProcessName":"ExamplePlayer","ColorSource":"Preset"}}}});
+        for mode in [
+            json!("LevelColor"),
+            json!("BrightnessPulse"),
+            json!(0),
+            json!(1),
+        ] {
+            let music = &mut data["Effect"]["Music"];
+            music["ResponseMode"] = mode;
+            music["Colors"] = json!(["#42AECC"]);
+            music["PlayerBinding"]["ColorSource"] = json!("Preset");
+            let p = Profile::import(&data);
+            assert_eq!(p.lights.paint, Paint::Fixed);
+            assert_eq!(p.lights.music_color, Some(0x42aecc));
+            data["Effect"]["Music"]["PlayerBinding"]["ColorSource"] = json!(1);
+            let p = Profile::import(&data);
+            assert_eq!(p.lights.paint, Paint::Cover);
+            assert_eq!(
+                effective_paint(&p.lights, None, &[0; COVER_COLORS]),
+                Paint::Fixed
+            );
+            data["Effect"]["Music"]["Colors"] = json!(["#FFA040", "#8BB8AA", "#4477DD"]);
+            data["Effect"]["Music"]["PlayerBinding"]["ColorSource"] = json!("AlbumPalette");
+            let p = Profile::import(&data);
+            assert_eq!(p.lights.paint, Paint::Palette);
+            assert_eq!(p.lights.music_list, [0xffa040, 0x8bb8aa, 0x4477dd]);
+            assert_eq!(
+                effective_paint(&p.lights, None, &[0; COVER_COLORS]),
+                Paint::List
+            );
+            assert_eq!(Profile::parse(&p.to_json()).unwrap(), p);
+        }
+        data["Effect"]["Music"]["SpectrumColors"] = json!(true);
+        assert_eq!(Profile::import(&data).lights.fallback, Paint::Spectrum);
+    }
+    #[test]
+    fn classic_idle_dimming_never_enables_the_off_timer() {
+        let mut data = json!({"Enabled":true,"OperatingMode":"Lighting","Brightness":70,
+            "Effect":{"Type":"Static","Music":{}},"IdleDim":{"Enabled":true,"TurnOff":false,"AfterSeconds":600,"Brightness":15}});
+        assert_eq!(Profile::import(&data).lights.idle_minutes, 0);
+        data["IdleDim"]["TurnOff"] = json!(true);
+        assert_eq!(Profile::import(&data).lights.idle_minutes, 10);
+        data["IdleDim"]["Enabled"] = json!(false);
+        assert_eq!(Profile::import(&data).lights.idle_minutes, 0);
+    }
+    #[test]
+    fn classic_settings_convert_in_memory_and_preserve_custom_palettes() {
+        let old = json!({"Enabled":true,"OperatingMode":"Music","Brightness":72,"Effect":{"Type":"Rainbow","Color":"#12ABCD","Music":{"PeakBrightness":80,"BaseBrightness":31,"SpectrumColors":false,"Colors":["#ff0000","#00ff00"],"PlayerBinding":{"Enabled":true,"ProcessName":"Player","ExecutablePath":"C:\\Player.exe","IncludeChildProcesses":false},"CustomPresets":[{"Name":"柔光","Colors":["#aabbcc","#779955"]}]}}});
         let p = Profile::import(&old);
         assert_eq!(p.lights.brightness, 80);
         assert_eq!(p.lights.tuning.unwrap().floor, 31);

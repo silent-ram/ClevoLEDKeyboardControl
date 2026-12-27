@@ -4,7 +4,7 @@ use super::*;
 use std::f32::consts::{PI, TAU};
 
 #[derive(PartialEq, Eq, Clone, Copy)]
-pub(super) enum Icon {
+pub(crate) enum Icon {
     Home,
     Bolt,
     Expand,
@@ -49,7 +49,7 @@ pub(super) enum Icon {
     Left,
 }
 
-pub(super) fn symbol(c: &Canvas, icon: Icon, x: f32, y: f32, size: f32, col: u32) {
+pub(crate) fn symbol(c: &Canvas, icon: Icon, x: f32, y: f32, size: f32, col: u32) {
     let s = size / 24.;
     let point = |a: f32, b: f32| (x + (a - 12.) * s, y + (b - 12.) * s);
     let line =

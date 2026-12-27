@@ -26,7 +26,7 @@ use crate::{
     paint::{Align::*, Canvas, Rect},
     profile::{Profile, MAX_LOOKS},
 };
-use art::{symbol, Icon};
+pub(crate) use art::{symbol, Icon};
 use clevo_engine::{flow::*, lighting::mix};
 pub use popup::{Overlay, Picker};
 use std::time::Instant;

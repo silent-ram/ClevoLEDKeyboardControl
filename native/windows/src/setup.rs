@@ -1,6 +1,7 @@
 //! Optional, explicitly confirmed installation. This file is also compiled
 //! into the portable binary. No installer action is taken on normal launch.
 mod classic;
+mod options;
 mod restart;
 mod scm;
 mod wizard;
@@ -316,25 +317,68 @@ fn quoted(exe: &Path) -> String {
     format!("\"{}\"", exe.display())
 }
 
-fn update_user(remove: bool, upgrade: bool, classic_start: Option<bool>) -> Outcome<()> {
-    // Run only in the invoking user's (unelevated) process. Never register
-    // an autostart entry in a different administrator's HKCU.
-    let new = format!("{} --background", quoted(&installed()?));
-    let previous =
-        earlier_paths(&install_root()?).map(|path| format!("{} --background", quoted(&path)));
-    let is_prior = |s: &str| previous.iter().any(|old| s.eq_ignore_ascii_case(old));
-    // Keep the Run value identity: Windows stores the user's Disabled choice
-    // under that name. Never re-enable or replace an unrelated startup entry.
-    if upgrade && !remove && get_value(HKEY_CURRENT_USER, RUN, KEY).is_some_and(|s| is_prior(&s)) {
-        set_value(HKEY_CURRENT_USER, RUN, KEY, &new)?;
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum StartupChange {
+    Keep,
+    Write,
+    Delete,
+    Conflict,
+}
+
+fn startup_change(root: &Path, current: Option<&str>, choice: Option<bool>) -> StartupChange {
+    let new = format!("{} --background", quoted(&root.join(EXE)));
+    let previous = earlier_paths(root).map(|p| format!("{} --background", quoted(&p)));
+    let Some(value) = current else {
+        return if choice == Some(true) {
+            StartupChange::Write
+        } else {
+            StartupChange::Keep
+        };
+    };
+    let already = value.eq_ignore_ascii_case(&new);
+    if !already && !previous.iter().any(|old| value.eq_ignore_ascii_case(old)) {
+        return if choice == Some(true) {
+            StartupChange::Conflict
+        } else {
+            StartupChange::Keep
+        };
+    }
+    // None means that an in-app update must carry forward the registered
+    // state without enabling a startup item that the user has disabled.
+    if choice == Some(false) {
+        StartupChange::Delete
+    } else if already {
+        StartupChange::Keep
+    } else {
+        StartupChange::Write
+    }
+}
+fn current_startup() -> Outcome<bool> {
+    let root = install_root()?;
+    let value = get_value(HKEY_CURRENT_USER, RUN, KEY);
+    Ok(startup_change(&root, value.as_deref(), Some(false)) == StartupChange::Delete)
+}
+fn update_user(
+    remove: bool,
+    upgrade: bool,
+    classic_start: Option<bool>,
+    startup: Option<bool>,
+) -> Outcome<()> {
+    // The install image may be an EXE in Downloads. Only the verified,
+    // fixed installation path is ever written to the initiating user's Run key.
+    let value = get_value(HKEY_CURRENT_USER, RUN, KEY);
+    let requested = if remove { Some(false) } else { startup };
+    match startup_change(&install_root()?, value.as_deref(), requested) {
+        StartupChange::Write => {
+            let command = format!("{} --background", quoted(&installed()?));
+            set_value(HKEY_CURRENT_USER, RUN, KEY, &command)?;
+        }
+        StartupChange::Delete => remove_value(RUN, KEY)?,
+        StartupChange::Conflict => return Err("已保留同名的其他启动项。".into()),
+        StartupChange::Keep => {}
     }
     let old = quoted(&legacy_tray()?);
     if remove {
-        if get_value(HKEY_CURRENT_USER, RUN, KEY)
-            .is_some_and(|s| s.eq_ignore_ascii_case(&new) || is_prior(&s))
-        {
-            remove_value(RUN, KEY)?;
-        }
         if get_value(HKEY_CURRENT_USER, SAVED, SAVE_RUN)
             .is_some_and(|s| s.eq_ignore_ascii_case(&old))
         {
@@ -343,22 +387,15 @@ fn update_user(remove: bool, upgrade: bool, classic_start: Option<bool>) -> Outc
             }
             remove_value(SAVED, SAVE_RUN)?;
         }
-    } else if upgrade && classic_start.is_some() {
-        if get_value(HKEY_CURRENT_USER, RUN, OLD).is_some_and(|s| s.eq_ignore_ascii_case(&old)) {
-            remove_value(RUN, OLD)?;
-        }
-        remove_value(SAVED, SAVE_RUN)?;
-    } else if !upgrade {
-        // Set the new entry first. On failure the existing startup entry
-        // stays intact. A repair preserves an explicit opt-out.
-        if classic_start != Some(false) {
-            set_value(HKEY_CURRENT_USER, RUN, KEY, &new)?;
-        }
+    } else if !upgrade || classic_start.is_some() {
         if get_value(HKEY_CURRENT_USER, RUN, OLD).is_some_and(|s| s.eq_ignore_ascii_case(&old)) {
             if classic_start.is_none() {
                 set_value(HKEY_CURRENT_USER, SAVED, SAVE_RUN, &old)?;
             }
             remove_value(RUN, OLD)?;
+        }
+        if classic_start.is_some() {
+            remove_value(SAVED, SAVE_RUN)?;
         }
     }
     Ok(())
@@ -432,48 +469,75 @@ fn refresh_link(item: &Path, exe: &Path) -> Outcome<()> {
     }
     Ok(())
 }
-fn sync_user_links(remove: bool) -> Outcome<()> {
+fn with_shortcut_com<T>(f: impl FnOnce() -> Outcome<T>) -> Outcome<T> {
     unsafe {
         CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok()?;
     }
-    let result = (|| -> Outcome<()> {
-        let exe = installed()?;
-        for id in [&FOLDERID_Desktop, &FOLDERID_Programs] {
-            let folder = known(id)?;
-            for name in ["Klyra.lnk", "Clevo 光律.lnk"] {
-                let item = folder.join(name);
-                let previous = earlier_shortcut(&item).unwrap_or(false);
-                let current = owns_shortcut(&item, &exe).unwrap_or(false);
-                if !(previous || current) {
-                    continue;
-                }
-                if remove {
-                    remove_known(&item)?;
-                    continue;
-                }
-                let target = folder.join("Klyra.lnk");
-                if target != item
-                    && target.exists()
-                    && !earlier_shortcut(&target).unwrap_or(false)
-                    && !owns_shortcut(&target, &exe).unwrap_or(false)
-                {
-                    if previous {
-                        refresh_link(&item, &exe)?;
-                    }
-                    continue;
-                }
-                if previous || target != item {
-                    refresh_link(&target, &exe)?;
-                }
-                if target != item {
-                    remove_known(&item)?;
-                }
-            }
-        }
-        Ok(())
-    })();
+    let result = f();
     unsafe { CoUninitialize() };
     result
+}
+fn is_user_link(item: &Path, exe: &Path) -> Outcome<bool> {
+    Ok(owns_shortcut(item, exe)? || earlier_shortcut(item)?)
+}
+fn desktop_present() -> Outcome<bool> {
+    with_shortcut_com(|| {
+        let folder = known(&FOLDERID_Desktop)?;
+        let exe = installed()?;
+        Ok(["Klyra.lnk", "Clevo 光律.lnk"]
+            .iter()
+            .any(|s| is_user_link(&folder.join(s), &exe).unwrap_or(false)))
+    })
+}
+// None migrates existing links only. A disabled desktop checkbox never
+// removes a different program's similarly named shortcut.
+fn sync_folder(folder: &Path, exe: &Path, desired: Option<bool>) -> Outcome<()> {
+    let target = folder.join("Klyra.lnk");
+    let former = folder.join("Clevo 光律.lnk");
+    let owned = is_user_link(&target, exe).unwrap_or(false);
+    let renamed = is_user_link(&former, exe).unwrap_or(false);
+    if desired == Some(false) {
+        if owned {
+            remove_known(&target)?;
+        }
+        if renamed {
+            remove_known(&former)?;
+        }
+        return Ok(());
+    }
+    if !owned && !renamed && desired.is_none() {
+        return Ok(());
+    }
+    if target.try_exists()? && !owned {
+        if renamed {
+            // Preserve the working older link when the new name is occupied.
+            refresh_link(&former, exe)?;
+            return Ok(());
+        }
+        return Err("已保留桌面上同名的其他快捷方式。".into());
+    }
+    if !owned || !owns_shortcut(&target, exe)? {
+        refresh_link(&target, exe)?;
+    }
+    if renamed {
+        remove_known(&former)?;
+    }
+    Ok(())
+}
+fn sync_user_links(remove: bool, desktop: Option<bool>) -> Outcome<()> {
+    with_shortcut_com(|| {
+        let exe = installed()?;
+        let sync = |id, desired| -> Outcome<()> {
+            sync_folder(
+                &known(id)?,
+                &exe,
+                if remove { Some(false) } else { desired },
+            )
+        };
+        let desktop = sync(&FOLDERID_Desktop, desktop);
+        let start = sync(&FOLDERID_Programs, None);
+        desktop.and(start)
+    })
 }
 fn remove_owned_shortcuts(exe: &Path, remove_current: bool) -> Outcome<()> {
     let folder = known(&FOLDERID_CommonPrograms)?;
@@ -624,6 +688,24 @@ fn is_retired(name: &str) -> bool {
         ]
         .contains(&filename)
 }
+// A previous uninstall or Classic upgrade may have parked a mapped image.
+// Sweep only exact names owned by setup, never folders, links or arbitrary
+// user files. A mapped file can stay until the next maintenance operation.
+fn clean_retired(dir: &Path) -> io::Result<usize> {
+    let mut left = 0;
+    for entry in dir.read_dir()? {
+        let entry = entry?;
+        if entry.file_name().to_str().is_some_and(is_retired)
+            && entry.file_type()?.is_file()
+            && ensure_plain(&entry.path()).is_ok()
+            && remove_known(&entry.path()).is_err()
+        {
+            left += 1;
+        }
+    }
+    Ok(left)
+}
+
 fn clean_for_first_install(dir: &Path) -> io::Result<bool> {
     for entry in dir.read_dir()? {
         let entry = entry?;
@@ -815,6 +897,7 @@ fn install(replace: bool) -> Outcome<()> {
         old_install.finish();
     }
     let _ = remove_known(&stage.previous);
+    let _ = clean_retired(&root);
     if migrating {
         let _ = remove_known(&previous);
     }
@@ -872,6 +955,7 @@ fn uninstall() -> Outcome<()> {
     }
     wizard::report(2);
     unregister()?;
+    let mut deferred = !matches!(clean_retired(&root), Ok(0));
     for path in [
         exe,
         root.join("flow.previous"),
@@ -884,20 +968,30 @@ fn uninstall() -> Outcome<()> {
             // name so reboot cleanup cannot delete a subsequent install.
             let retired = root.join(format!(
                 "retired-{}-{}",
-                std::process::id(),
+                GUID::new()?.to_u128(),
                 path.file_name().unwrap_or_default().to_string_lossy()
             ));
             fs::rename(&path, &retired)?;
-            unsafe {
+            // Some Windows builds reject delayed deletion even for a plain
+            // Program Files path. Unregistration has already succeeded: show a
+            // cleanup notice and still apply the user's uninstall choices.
+            if unsafe {
                 MoveFileExW(
                     &HSTRING::from(retired.as_os_str()),
                     None,
                     MOVEFILE_DELAY_UNTIL_REBOOT,
-                )?;
+                )
+            }
+            .is_err()
+            {
+                deferred = true;
             }
         }
     }
     wizard::report(3);
+    if deferred {
+        wizard::report(4);
+    }
     remove_known(&record)?;
     let _ = fs::remove_dir(&root);
     Ok(())
@@ -1018,28 +1112,25 @@ pub fn prompt(remove: bool, confirmed: bool) -> Outcome<()> {
             confirmed_cache_path(&path, &dir)
                 || confirmed_cache_path(&path, &crate::data_paths::old_root(&dir))
         };
-    let operation = wizard::run(remove, upgrade, replace, app_confirmed);
+
+    let operation = wizard::run(wizard::Request {
+        remove,
+        upgrade,
+        classic_start,
+        confirmed: app_confirmed,
+    });
     if let Err(e) = &operation {
         record_result(remove, &Err(format!("安装助手未完成。{e}").into()));
     }
-    if !operation? {
-        if app_confirmed {
-            std::process::exit(ERROR_CANCELLED.0 as i32);
-        }
-        return Ok(());
-    }
-    let prefs = update_user(remove, upgrade, classic_start);
-    let links = sync_user_links(remove);
-    if !remove {
-        reopen()?;
-    }
-    if let Err(e) = prefs.and(links) {
-        return Err(format!(
-            "服务操作已完成，但登录启动项或快捷方式未能同步。请检查 Windows 启动应用和桌面快捷方式。\n{e}"
-        )
-        .into());
+    if !operation? && app_confirmed {
+        std::process::exit(ERROR_CANCELLED.0 as i32);
     }
     Ok(())
+}
+
+/// Preview both setup flows without opening the helper or applying choices.
+pub fn preview(remove: bool) -> Outcome<()> {
+    wizard::preview(remove)
 }
 
 pub fn probe() -> Outcome<()> {
@@ -1059,6 +1150,82 @@ mod tests {
     #[ignore = "Requires an interactive Explorer desktop. Does not start any program."]
     fn can_resolve_signed_in_desktop_without_starting_an_app() -> Outcome<()> {
         with_desktop_shell(|_| Ok(()))
+    }
+    #[test]
+    fn login_choices_only_modify_exact_installed_paths() {
+        let dir = Path::new(r"C:\Program Files\Klyra");
+        assert_eq!(startup_change(dir, None, Some(true)), StartupChange::Write);
+        assert_eq!(startup_change(dir, None, Some(false)), StartupChange::Keep);
+        assert_eq!(startup_change(dir, None, None), StartupChange::Keep);
+        let new = format!("{} --background", quoted(&dir.join(EXE)));
+        for v in [None, Some(true)] {
+            assert_eq!(startup_change(dir, Some(&new), v), StartupChange::Keep);
+        }
+        assert_eq!(
+            startup_change(dir, Some(&new), Some(false)),
+            StartupChange::Delete
+        );
+        for path in earlier_paths(dir) {
+            let old = format!("{} --background", quoted(&path));
+            assert_eq!(startup_change(dir, Some(&old), None), StartupChange::Write);
+            assert_eq!(
+                startup_change(dir, Some(&old), Some(true)),
+                StartupChange::Write
+            );
+            assert_eq!(
+                startup_change(dir, Some(&old), Some(false)),
+                StartupChange::Delete
+            );
+        }
+        for other in [
+            r#""D:\Downloads\KlyraSetup.exe" --background"#,
+            r#""C:\Program Files\Klyra\Klyra.exe" --other"#,
+            "unrelated",
+        ] {
+            assert_eq!(
+                startup_change(dir, Some(other), Some(false)),
+                StartupChange::Keep
+            );
+            assert_eq!(
+                startup_change(dir, Some(other), Some(true)),
+                StartupChange::Conflict
+            );
+            assert_eq!(startup_change(dir, Some(other), None), StartupChange::Keep);
+        }
+    }
+    #[test]
+    fn desktop_choice_creates_migrates_and_removes_only_owned_shortcuts() -> Outcome<()> {
+        with_shortcut_com(|| {
+            let dir = env::temp_dir().join(format!("klyra-options-{:?}", GUID::new()?));
+            fs::create_dir(&dir)?;
+            let current = dir.join(EXE);
+            let unrelated = dir.join("other.exe");
+            let shortcut = dir.join("Klyra.lnk");
+            let former = dir.join("Clevo 光律.lnk");
+            fs::write(&current, b"app")?;
+            fs::write(&unrelated, b"other")?;
+            sync_folder(&dir, &current, None)?;
+            assert!(!shortcut.exists());
+            sync_folder(&dir, &current, Some(true))?;
+            assert!(owns_shortcut(&shortcut, &current)?);
+            sync_folder(&dir, &current, None)?;
+            assert!(owns_shortcut(&shortcut, &current)?);
+            fs::rename(&shortcut, &former)?;
+            sync_folder(&dir, &current, None)?;
+            assert!(owns_shortcut(&shortcut, &current)?);
+            assert!(!former.exists());
+            sync_folder(&dir, &current, Some(false))?;
+            assert!(!shortcut.exists());
+            refresh_link(&shortcut, &unrelated)?;
+            assert!(sync_folder(&dir, &current, Some(true)).is_err());
+            sync_folder(&dir, &current, Some(false))?;
+            assert!(owns_shortcut(&shortcut, &unrelated)?);
+            for f in [shortcut, unrelated, current] {
+                fs::remove_file(f)?;
+            }
+            fs::remove_dir(dir)?;
+            Ok(())
+        })
     }
     #[test]
     fn only_exact_installed_commands_can_migrate() -> Outcome<()> {
@@ -1208,9 +1375,14 @@ mod tests {
         ));
         fs::write(&file, b"keep")?;
         assert!(!clean_for_first_install(&dir)?);
-        for name in [file, retired] {
-            fs::remove_file(name)?;
-        }
+        let unrelated_dir = dir.join("retired-12-Klyra.exe");
+        fs::create_dir(&unrelated_dir)?;
+        assert_eq!(clean_retired(&dir)?, 0);
+        assert!(unrelated_dir.is_dir());
+        assert!(!retired.exists());
+        assert_eq!(fs::read(&file)?, b"keep");
+        fs::remove_dir(unrelated_dir)?;
+        fs::remove_file(file)?;
         fs::remove_dir(dir)?;
         Ok(())
     }

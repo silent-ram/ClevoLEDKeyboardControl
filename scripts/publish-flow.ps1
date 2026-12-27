@@ -81,6 +81,9 @@ try {
     }
     $screenDir = Join-Path $out 'images'
     New-Item -ItemType Directory -Path $screenDir | Out-Null
+    foreach ($name in 'setup-install','setup-update','setup-uninstall','setup-erase','setup-progress','setup-en-install','setup-en-remove') {
+        Copy-Item -LiteralPath (Join-Path $shots "$name.png") -Destination $screenDir
+    }
     foreach ($name in 'signal-lines','signal-bars','signal-halo','signal-bands','signal-waiting','ambient-wheel','ambient-drift','ambient-order') {
         Copy-Item -LiteralPath (Join-Path $shots "$name.png") -Destination $screenDir
     }

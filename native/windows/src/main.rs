@@ -418,7 +418,9 @@ fn main() {
                 || name.eq_ignore_ascii_case("ClevoLEDKeyboardControlSetup.exe")
         })
     });
-    let result = if has("--service") {
+    let result = if has("--preview-setup") || has("--preview-uninstall") {
+        setup::preview(has("--preview-uninstall"))
+    } else if has("--service") {
         bridge::dispatch().map_err(Into::into)
     } else if check {
         check_app(profile::Store::user().is_ok_and(|s| s.compatibility()))

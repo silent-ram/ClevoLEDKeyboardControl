@@ -4,7 +4,11 @@ Install the Control Center driver provided for your machine. Klyra supports a si
 
 ## First run
 
-Run KlyraSetup.exe. To try the interface without changing settings or hardware, run KlyraPreview.exe instead. Select English in Quick start or Settings. Choose a theme and place the navigation on the left or at the top. Quick start also has the Start at sign-in switch; it is on after installation and can be turned off there or under Settings › Startup & tray.
+Run `KlyraSetup.exe`. Choose whether to create a desktop shortcut, start with Windows and open Klyra after setup. Confirm the Windows administrator prompt. Existing Klyra installations keep their shortcut and startup choices by default.
+
+![Install options](images/setup-en-install.png)
+
+To try the interface without changing settings or hardware, run `KlyraPreview.exe`. Select English in Quick start or Settings. Choose a theme and place the navigation on the left or at the top. You can change startup behavior in Quick start or under Settings › Startup & tray.
 
 ![Appearance](images/english-Settings.png)
 
@@ -19,6 +23,12 @@ When Home shows an app name, choose Flow, Bars, Halo or Bands below the visualiz
 The dial on the daily lighting card follows the selected palette and speed. Turning off interface animations in Settings keeps the keyboard effect running.
 
 In Music, drag the graph to review recent frames. The keyboard stays live. Use Compare & tune to try base glow, afterglow and band focus on the same input. Press Ctrl + S to save a look.
+
+## Uninstalling
+
+Choose Klyra in Windows Settings › Apps › Installed apps. Klyra closes automatically before removal. Clear update cache removes downloaded Klyra installers. Personal settings are kept unless you select **Also delete personal settings** and confirm again. This affects your Windows account only. Exported files, Classic data and the existing usage reporting choice are retained.
+
+![Uninstall options](images/setup-en-remove.png)
 
 ## Upgrading from Classic
 

@@ -311,9 +311,9 @@ impl Update {
     #[cfg(test)]
     pub(crate) fn preview_states() -> Vec<(&'static str, Self)> {
         let v = Release {
-            repo: Repository::Original,
-            version: Version::parse("4.0.0-preview.3").unwrap(),
-            tag: "rust-v4.0.0-preview.3".into(),
+            repo: Repository::Klyra,
+            version: Version::parse("4.0.1").unwrap(),
+            tag: "v4.0.1".into(),
             asset: Some(Asset {
                 file: SETUP,
                 size: 5 * 1024 * 1024,

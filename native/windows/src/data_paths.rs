@@ -20,6 +20,12 @@ pub const RENDER: &str = "rendering.json";
 pub const UI: &str = "interface.json";
 pub const ONLINE: &str = "online.json";
 pub const SETUP_LOG: &str = "setup.log";
+// An explicit "delete personal settings" must survive a reinstall. No user
+// data is written to this marker and the Classic files remain untouched.
+pub const CLEAN_START: &str = "skip-classic-import";
+pub fn clean_start(root: &Path) -> bool {
+    root.join(CLEAN_START).is_file()
+}
 pub const MOVES: &[(&str, &str)] = &[
     ("flow-render.json", RENDER),
     ("klyra-interface.json", UI),
@@ -42,7 +48,7 @@ pub fn old_root(root: &Path) -> PathBuf {
 }
 pub fn read_path(root: &Path, name: &str) -> PathBuf {
     let target = root.join(name);
-    if target.try_exists().unwrap_or(true) {
+    if target.try_exists().unwrap_or(true) || (name != ONLINE && clean_start(root)) {
         return target;
     }
     if let Some(&(old, _)) = MOVES.iter().find(|(_, new)| *new == name) {
@@ -102,7 +108,11 @@ pub fn migrate(root: &Path) -> io::Result<()> {
     }
     let mut plan = Vec::new();
     let have_profile = plain(&root.join(PROFILE), false)?;
+    let skip_settings = clean_start(root);
     for &(prior, name) in MOVES {
+        if skip_settings && name != ONLINE {
+            continue;
+        }
         if have_profile && prior.starts_with("flow-v1.") {
             continue;
         }

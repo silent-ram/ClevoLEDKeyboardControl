@@ -16,7 +16,9 @@ Klyra is the Rust successor to [ClevoLEDKeyboardControl](https://github.com/sile
 
 ## Get started
 
-Source is available now. [Build locally](docs/contributing/build.md) or check [Releases](https://github.com/silent-ram/Klyra/releases) for a packaged build. [Classic v3.6.0](https://github.com/silent-ram/ClevoLEDKeyboardControl/releases/tag/v3.6.0) remains available separately.
+**[Download the Windows x64 installer](https://github.com/silent-ram/Klyra/releases/latest/download/KlyraSetup.exe)** · [Latest release and complete ZIP](https://github.com/silent-ram/Klyra/releases/latest) · [Build locally](docs/contributing/build.md)
+
+The installer is unsigned. A SHA-256 checksum is available on the release page. [Classic v3.6.0](https://github.com/silent-ram/ClevoLEDKeyboardControl/releases/tag/v3.6.0) remains available separately.
 
 - Run `KlyraPreview.exe` in the Windows x64 bundle for a window-only preview. Preview mode does not write to hardware, save settings or submit usage events.
 - Run `KlyraSetup.exe` to install the app and keyboard service. Administrator approval is required. Read the [upgrade notes](docs/klyra/guide.en.md#upgrading-from-classic) if you use Classic.
