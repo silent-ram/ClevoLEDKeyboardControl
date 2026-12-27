@@ -4,7 +4,7 @@
 use super::*;
 const KEY_OLD: PCWSTR =
     w!(r"Software\Microsoft\Windows\CurrentVersion\Uninstall\ClevoLEDKeyboardControl");
-const UNINSTALL: &str = "ClevoLEDKeyboardControlUninstall.exe";
+pub(super) const UNINSTALL: &str = "ClevoLEDKeyboardControlUninstall.exe";
 const SERVICE: &str = r"Service\ColorfulLedKeyboard.Service.exe";
 const TRAY: &str = r"Tray\ColorfulLedKeyboard.Tray.exe";
 const ORIGINAL: &str = "ClevoLEDKeyboardControl";
@@ -244,18 +244,36 @@ impl Parked {
         Ok(())
     }
     fn finish(self) {
-        for (_, parked) in self.moved {
-            if fs::remove_file(&parked).is_err() {
-                unsafe {
-                    let _ = MoveFileExW(
-                        &HSTRING::from(parked.as_os_str()),
-                        None,
-                        MOVEFILE_DELAY_UNTIL_REBOOT,
+        let fallback = self.stash.clone();
+        self.finish_into(&install_root().unwrap_or(fallback))
+    }
+    fn finish_into(self, root: &Path) {
+        // The old service has just been deleted, so its image and the driver
+        // it loaded can still be mapped for a moment. Retry briefly, then
+        // park whatever is still held under a retired name the next install
+        // or uninstall recognises. A mapped image can be renamed but not
+        // deleted; an open handle allows neither, so the stash is kept
+        // rather than reporting a cleanup that did not happen.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+        for (original, parked) in self.moved {
+            while fs::remove_file(&parked).is_err() {
+                if std::time::Instant::now() >= deadline {
+                    // Keep the original file name so is_retired() recognises it.
+                    let name = format!(
+                        "retired-{}-{}",
+                        std::process::id(),
+                        original.file_name().unwrap_or_default().to_string_lossy()
                     );
+                    // A mapped image renames; an open handle does not, and
+                    // then the stash is kept rather than reporting a cleanup
+                    // that did not happen. Either way this file is done.
+                    let _ = fs::rename(&parked, root.join(name));
+                    break;
                 }
+                std::thread::sleep(std::time::Duration::from_millis(100));
             }
         }
-        let _ = fs::remove_dir(self.stash);
+        let _ = fs::remove_dir(&self.stash);
     }
 }
 #[cfg(test)]
@@ -296,6 +314,48 @@ mod tests {
             &command
         ));
         assert!(!owned_install(root, "C:\\Other", &un, &command));
+    }
+    #[test]
+    fn a_still_held_classic_file_is_never_silently_lost_and_free_ones_are_removed() -> Outcome<()> {
+        use std::os::windows::fs::OpenOptionsExt;
+        let base = env::temp_dir().join(format!("klyra-parked-{:?}", GUID::new()?));
+        let (dir, root, stash) = (base.join("classic"), base.join("Klyra"), base.join("stash"));
+        fs::create_dir_all(dir.join("Service"))?;
+        fs::create_dir_all(dir.join("Tray"))?;
+        fs::create_dir(&root)?;
+        fs::write(dir.join(SERVICE), b"mapped image")?;
+        fs::write(dir.join(TRAY), b"closed tray")?;
+        let inv = inventory(&dir)?;
+        let parked = Parked::stage(&inv, &stash)?;
+        let service = parked
+            .moved
+            .iter()
+            .find(|(original, _)| original == &dir.join(SERVICE))
+            .map(|(_, parked)| parked.clone())
+            .ok_or("service not staged")?;
+        // Read sharing only: the file can be neither deleted nor renamed,
+        // which is the strictest holder Windows allows.
+        let held = fs::OpenOptions::new().read(true).share_mode(1).open(&service)?;
+        let began = std::time::Instant::now();
+        parked.finish_into(&root);
+        drop(held);
+        // The retry is bounded...
+        assert!(began.elapsed() < std::time::Duration::from_secs(8));
+        // ...the released files are gone, and the held one is still in place
+        // with its stash instead of vanishing.
+        let left: Vec<_> = fs::read_dir(&stash)?.map(|e| e.unwrap().file_name()).collect();
+        assert_eq!(left.len(), 1, "{left:?}");
+        assert!(fs::read_dir(&root)?.next().is_none(), "root: {:?}", fs::read_dir(&root)?.map(|e| e.unwrap().file_name()).collect::<Vec<_>>());
+        // Once released, a second pass removes everything, stash included.
+        let again = Parked {
+            stash: stash.clone(),
+            moved: vec![(dir.join(SERVICE), stash.join(left[0].to_string_lossy().as_ref()))],
+        };
+        again.finish_into(&root);
+        assert!(!stash.exists(), "stash still: {:?}", fs::read_dir(&stash).map(|d| d.map(|e| e.unwrap().file_name()).collect::<Vec<_>>()));
+        assert!(fs::read_dir(&root)?.next().is_none());
+        fs::remove_dir_all(base)?;
+        Ok(())
     }
     #[test]
     fn rollback_and_success_leave_settings_and_unknown_files_intact() -> Outcome<()> {

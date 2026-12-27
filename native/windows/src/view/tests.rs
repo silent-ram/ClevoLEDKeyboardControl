@@ -362,7 +362,14 @@ fn desktop_views_and_editors_are_reachable_at_every_size() -> crate::Outcome<()>
     v.welcome_usage = true;
     v.open(Overlay::Welcome(true));
     normal(v, "privacy")?;
+    // Quick start offers sign-in startup whenever changes can be saved.
+    v.startup = true;
     normal(v, "welcome")?;
+    assert!(v.rect(Action::Startup).is_some());
+    v.temporary = true;
+    normal(v, "preview-welcome")?;
+    assert!(v.rect(Action::Startup).is_none());
+    v.temporary = false;
     v.dismiss();
     v.open(Overlay::Privacy);
     normal(v, "privacy-details")?;

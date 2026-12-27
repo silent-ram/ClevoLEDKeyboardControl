@@ -31,4 +31,4 @@
 
 取消管理员授权不会替换当前程序。若升级失败，阅读 `%LOCALAPPDATA%\Klyra\setup.log` 的最新一条记录。检查厂商驱动、关闭运行中的旧程序后可重试。
 
-需要卸载时，从托盘退出 Klyra，进入 Windows 的「已安装的应用」选择 Klyra。个人配置会保留。成功替换掉的经典版不会自动重装。如需退回，请另行安装[经典版 v3.6.0](https://github.com/silent-ram/ClevoLEDKeyboardControl/releases/tag/v3.6.0)。
+需要卸载时，进入 Windows 的「已安装的应用」选择 Klyra，确认后即可。正在运行的 Klyra 窗口会先自动保存并退出，不需要事先从托盘退出；若窗口未能退出，卸载会停止且不改动任何内容。个人配置会保留。成功替换掉的经典版不会自动重装。如需退回，请另行安装[经典版 v3.6.0](https://github.com/silent-ram/ClevoLEDKeyboardControl/releases/tag/v3.6.0)。

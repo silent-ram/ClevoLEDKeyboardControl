@@ -245,7 +245,10 @@ impl View {
                     c,
                     row(3),
                     t("界面缩放", "Scale"),
-                    t("小窗口会自动适应屏幕", "Fits within the window"),
+                    t(
+                        "窗口随界面一起缩放，超出屏幕时自动适应",
+                        "Resizes the window with the interface. Fits the screen.",
+                    ),
                     size,
                 );
                 self.segment(

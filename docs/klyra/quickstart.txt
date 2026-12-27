@@ -14,11 +14,13 @@ Klyra  ·  Windows x64
 设好后按 Ctrl + S 保存搭配。Ctrl + Z 撤销，Ctrl + Y 重做。
 设置页面可以上下滚动。Home 回到顶部，End 滚到软件更新。
 首次引导和「设置 → 数据与隐私」都有使用统计开关。
+首次引导和「设置 → 启动与后台」都有「开机自启动」开关，安装后默认开启。
 安装版默认关闭窗口后收起到托盘。右击托盘图标选「退出 Klyra」可完全退出。
 
 设备要求
 
 需要兼容的 Clevo 单区 RGB 键盘和机型对应的 Control Center。本包不附带厂商驱动。
+卸载时正在运行的 Klyra 会先自动退出，不需要事先从托盘退出。
 安装日志位于 %LOCALAPPDATA%\Klyra\setup.log。
 
 详细说明见 guide.md，迁移范围见 migration.md。English instructions are in guide.en.md.

@@ -612,7 +612,17 @@ fn is_retired(name: &str) -> bool {
     };
     !pid.is_empty()
         && pid.as_bytes().iter().all(u8::is_ascii_digit)
-        && [EXE, FORMER_EXE, DRIVER, "flow.previous", "flow.new"].contains(&filename)
+        && [
+            EXE,
+            FORMER_EXE,
+            DRIVER,
+            "ColorfulLedKeyboard.Service.exe",
+            "ColorfulLedKeyboard.Tray.exe",
+            classic::UNINSTALL,
+            "flow.previous",
+            "flow.new",
+        ]
+        .contains(&filename)
 }
 fn clean_for_first_install(dir: &Path) -> io::Result<bool> {
     for entry in dir.read_dir()? {
@@ -841,13 +851,14 @@ fn uninstall() -> Outcome<()> {
     ensure_plain(&record)?;
     let former = Former::read(&record)?;
     wizard::report(1);
+    // Nothing has changed yet. Exit the desktop before its service and files
+    // go away, so no window is left showing preview without hardware.
+    restart::exit_installed(&exe)?;
     let manager = scm::manager()?;
     let flow = manager.get(true)?;
     let old = manager.get(false)?;
     if let Some(service) = &flow {
         service.owns(&exe)?;
-        // The uninstaller can be the installed executable. Keep the parent
-        // alive while asking only the running desktop to close.
         service.stop()?;
     }
     if let Err(reason) = former.restore(old.as_ref()) {
@@ -1180,6 +1191,21 @@ mod tests {
         let file = dir.join("retired-2837-user.txt");
         fs::write(&retired, b"mapped")?;
         assert!(clean_for_first_install(&dir)?);
+        // Files parked after a Classic replacement use their original names.
+        for name in [
+            "ColorfulLedKeyboard.Service.exe",
+            "ColorfulLedKeyboard.Tray.exe",
+            classic::UNINSTALL,
+            DRIVER,
+            EXE,
+        ] {
+            fs::write(dir.join(format!("retired-2837-{name}")), b"mapped")?;
+            assert!(clean_for_first_install(&dir)?, "{name}");
+            fs::remove_file(dir.join(format!("retired-2837-{name}")))?;
+        }
+        assert!(!is_retired(
+            "retired-2837-Service\\ColorfulLedKeyboard.Service.exe"
+        ));
         fs::write(&file, b"keep")?;
         assert!(!clean_for_first_install(&dir)?);
         for name in [file, retired] {

@@ -298,7 +298,10 @@ impl Panel {
                     "移除程序和键盘服务，保留个人配置。",
                     "The app and service will be removed. Settings will stay on this PC.",
                 ),
-                t("请先从托盘退出 Klyra。", "Quit Klyra from the tray first."),
+                t(
+                    "正在运行的 Klyra 会先自动退出。",
+                    "Running Klyra windows close first.",
+                ),
             ),
         };
         for (i, label) in [a, b].into_iter().enumerate() {
@@ -432,7 +435,7 @@ pub(super) fn run(remove: bool, upgrade: bool, replace: bool, confirmed: bool) -
     prefs.activate();
     if confirmed || remove {
         if remove {
-            let note=HSTRING::from(t("卸载 Klyra 和键盘服务？\n\n个人设置会保留，请先从托盘退出 Klyra。","Remove Klyra and its keyboard service?\n\nYour settings will be kept. Quit Klyra from the tray first."));
+            let note=HSTRING::from(t("卸载 Klyra 和键盘服务？\n\n正在运行的 Klyra 会自动退出，个人设置会保留。","Remove Klyra and its keyboard service?\n\nRunning Klyra windows close automatically. Your settings will be kept."));
             if unsafe {
                 MessageBoxW(
                     None,

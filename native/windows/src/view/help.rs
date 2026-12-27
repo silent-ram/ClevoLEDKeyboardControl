@@ -130,7 +130,26 @@ impl View {
             ],
             set(Edit::Top(pref.top)),
         );
-        let top = y + 231.;
+        title(226., t("开机自启动", "Start at sign-in"));
+        c.text(
+            Rect(col, y + 234., span - 76., 22.),
+            if self.temporary {
+                t("预览版不改动启动项", "Unavailable in preview.")
+            } else {
+                t(
+                    "登录 Windows 后在托盘运行，可随时在设置中关闭",
+                    "Runs in the tray after sign-in. Change it any time in Settings.",
+                )
+            },
+            13,
+            false,
+            ui::secondary(),
+            Left,
+        );
+        if !self.temporary {
+            self.switch(c, x + w - 52., y + 245., Action::Startup, self.startup);
+        }
+        let top = y + 283.;
         c.fill(Rect(left, top, width, 179.), 11., ui::field());
         for (i, (icon, name, note)) in [
             (
@@ -181,10 +200,10 @@ impl View {
             );
         }
         if self.online.available {
-            caption(c,left,y+458.,width-75.,t("使用统计","Usage statistics"),t("仅发送随机安装 ID、版本与安装、升级或每日活跃事件。可在设置中关闭。","Random ID, version and install, update or daily active event. Manage in Settings."));
-            self.switch(c, x + w - 52., y + 458., Action::Usage, self.welcome_usage);
+            caption(c,left,y+510.,width-75.,t("使用统计","Usage statistics"),t("仅发送随机安装 ID、版本与安装、升级或每日活跃事件。可在设置中关闭。","Random ID, version and install, update or daily active event. Manage in Settings."));
+            self.switch(c, x + w - 52., y + 510., Action::Usage, self.welcome_usage);
             c.text(
-                Rect(left, y + 501., width - 137., 42.),
+                Rect(left, y + 553., width - 137., 42.),
                 if first {
                     t(
                         "点「开始使用」后生效。关闭本页不发送统计。",
@@ -203,7 +222,7 @@ impl View {
             );
         } else {
             c.text(
-                Rect(left, y + 434., width, 34.),
+                Rect(left, y + 486., width, 34.),
                 t(
                     "预览版只在窗口中显示灯光，不写入键盘或设置。",
                     "Preview mode does not change hardware or save settings.",

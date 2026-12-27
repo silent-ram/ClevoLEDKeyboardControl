@@ -36,8 +36,8 @@ use windows::{
     },
 };
 
-const CLASS: PCWSTR = w!("ClevoLightingFlow.Window.1");
-const PREVIEW_CLASS: PCWSTR = w!("ClevoLightingFlow.Preview.1");
+pub(crate) const CLASS: PCWSTR = w!("ClevoLightingFlow.Window.1");
+pub(crate) const PREVIEW_CLASS: PCWSTR = w!("ClevoLightingFlow.Preview.1");
 fn class_name(mode: Mode) -> PCWSTR {
     if mode == Mode::Preview {
         PREVIEW_CLASS
@@ -48,6 +48,9 @@ fn class_name(mode: Mode) -> PCWSTR {
 const TRAY_MESSAGE: u32 = WM_APP + 11;
 const OPEN: u32 = WM_APP + 12;
 const MENU: u32 = WM_APP + 13;
+// Setup posts this to the installed image's window before removing it.
+// Unlike WM_CLOSE it always exits instead of hiding to the tray.
+pub(crate) const EXIT: u32 = WM_APP + 14;
 const PULSE: usize = 1;
 const STYLE: WINDOW_STYLE = WINDOW_STYLE(
     WS_OVERLAPPED.0
@@ -126,7 +129,10 @@ fn fit(work: RECT, dpi: u32) -> (i32, i32, f32) {
         let _ = AdjustWindowRectExForDpi(&mut borders, STYLE, false, WINDOW_EX_STYLE(0), dpi);
     }
     let (bw, bh) = (borders.right - borders.left, borders.bottom - borders.top);
-    let scale = (dpi as f32 / 96.)
+    // The interface scale is the density the design is drawn at. The layout
+    // never shows less than the design, so a larger interface needs a larger
+    // window; a small screen still shrinks it to fit.
+    let scale = (dpi as f32 / 96. * crate::interface::scale())
         .min((work.right - work.left - bw - 12) as f32 / WIDTH as f32)
         .min((work.bottom - work.top - bh - 12) as f32 / HEIGHT as f32)
         .max(0.4);
@@ -172,6 +178,28 @@ impl Desktop {
             );
         }
         update_window(self.hwnd);
+    }
+    // The layout always shows the whole design, so the interface scale sets
+    // the window size. Keep the window's centre and stay inside the work area.
+    fn zoom(&mut self) {
+        unsafe {
+            let work = work_area(self.hwnd);
+            let (width, height, _) = fit(work, GetDpiForWindow(self.hwnd));
+            if IsZoomed(self.hwnd).as_bool() {
+                let _ = ShowWindow(self.hwnd, SW_RESTORE);
+            }
+            let mut rect = RECT::default();
+            let _ = GetWindowRect(self.hwnd, &mut rect);
+            let _ = SetWindowPos(
+                self.hwnd,
+                None,
+                ((rect.left + rect.right - width) / 2).max(work.left),
+                ((rect.top + rect.bottom - height) / 2).max(work.top),
+                width,
+                height,
+                SWP_NOZORDER | SWP_NOACTIVATE,
+            );
+        }
     }
     fn notice(&mut self, text: impl Into<String>) {
         self.view.notice = text.into();
@@ -375,6 +403,58 @@ impl Desktop {
         self.view.profile.lights.brightness = level.min(100);
         self.edited(before);
     }
+    // Save first. Unsaved edits still ask, whether the request came from the
+    // tray menu, WM_CLOSE or setup.
+    fn quit(&mut self) {
+        if self.dirty.is_some() {
+            self.save();
+        }
+        if self.dirty.is_some() {
+            let leave = unsafe {
+                MessageBoxW(
+                    self.hwnd,
+                    if crate::interface::en() {
+                        w!("Unsaved changes will be lost. Quit anyway?")
+                    } else {
+                        w!("修改未保存，仍要退出吗？")
+                    },
+                    if crate::interface::en() {
+                        w!("Unsaved settings")
+                    } else {
+                        w!("设置未保存")
+                    },
+                    MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2,
+                )
+            };
+            if leave != IDYES {
+                self.show(true);
+                return;
+            }
+            self.dirty = None;
+        }
+        unsafe {
+            PostQuitMessage(0);
+        }
+    }
+    fn toggle_startup(&mut self) {
+        if self.mode == Mode::Preview {
+            return;
+        }
+        let enable = !commands::startup();
+        if commands::set_startup(enable, self.mode).is_err() {
+            self.notice(crate::interface::label(
+                "无法修改登录启动设置",
+                "Could not change startup settings.",
+            ))
+        } else {
+            self.view.startup = enable;
+            self.notice(if enable {
+                crate::interface::label("已开启登录启动", "Start at sign-in enabled")
+            } else {
+                crate::interface::label("已关闭登录启动", "Start at sign-in disabled")
+            })
+        }
+    }
     fn invoke(&mut self, action: Option<Action>, pos: POINT) {
         let before = self.view.profile.clone();
         let result = if let Some(intent) = action.and_then(|a| self.handle_action(a)) {
@@ -388,37 +468,7 @@ impl Desktop {
             .run(action, pos)
         };
         match result {
-            Ok(Intent::Quit) => {
-                if self.dirty.is_some() {
-                    self.save();
-                }
-                if self.dirty.is_some() {
-                    let leave = unsafe {
-                        MessageBoxW(
-                            self.hwnd,
-                            if crate::interface::en() {
-                                w!("Unsaved changes will be lost. Quit anyway?")
-                            } else {
-                                w!("修改未保存，仍要退出吗？")
-                            },
-                            if crate::interface::en() {
-                                w!("Unsaved settings")
-                            } else {
-                                w!("设置未保存")
-                            },
-                            MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2,
-                        )
-                    };
-                    if leave != IDYES {
-                        self.show(true);
-                        return;
-                    }
-                    self.dirty = None;
-                }
-                unsafe {
-                    PostQuitMessage(0);
-                }
-            }
+            Ok(Intent::Quit) => self.quit(),
             Ok(Intent::Open(a)) => {
                 if matches!(a, Action::Look(_)) && !self.view.modal() {
                     if let Action::Look(i) = a {
@@ -482,22 +532,7 @@ impl Desktop {
                     };
                 }
             }
-            Ok(Intent::ToggleStartup) => {
-                let enable = !commands::startup();
-                if commands::set_startup(enable, self.mode).is_err() {
-                    self.notice(crate::interface::label(
-                        "无法修改登录启动设置",
-                        "Could not change startup settings.",
-                    ))
-                } else {
-                    self.view.startup = enable;
-                    self.notice(if enable {
-                        crate::interface::label("已开启登录启动", "Start at sign-in enabled")
-                    } else {
-                        crate::interface::label("已关闭登录启动", "Start at sign-in disabled")
-                    })
-                }
-            }
+            Ok(Intent::ToggleStartup) => self.toggle_startup(),
             Ok(Intent::Info) => self.view.open(view::Overlay::Guide),
             Ok(Intent::Legacy) => {
                 if env::current_exe()
@@ -1005,6 +1040,7 @@ impl Desktop {
                 }
                 WM_CLOSE if self.view.interface.tray => self.show(false),
                 WM_CLOSE => self.invoke(Some(Action::Quit), cursor()),
+                EXIT => self.quit(),
                 WM_QUERYENDSESSION => {
                     if self.dirty.is_some() {
                         self.save();
@@ -1286,37 +1322,41 @@ pub fn run(mode: Mode, background: bool, render_override: Option<bool>) -> Outco
             return Ok(());
         }
         RoInitialize(RO_INIT_SINGLETHREADED)?;
-        let result = (|| -> Outcome<()> {
-            let background = background && crate::interface::native().minimized;
-            let app = setup(mode, background, render_override)?;
-            let hwnd = app.hwnd;
-            APP.with(|cell| {
-                *cell.borrow_mut() = Some(app);
-            });
-            let _ = SetTimer(hwnd, PULSE, if background { 800 } else { 25 }, None);
-            if !background {
-                let _ = ShowWindow(hwnd, SW_SHOW);
-                let _ = UpdateWindow(hwnd);
-            }
-            let mut msg = MSG::default();
-            while GetMessageW(&mut msg, None, 0, 0).0 > 0 {
-                if APP.with(|cell| {
-                    cell.borrow_mut()
-                        .as_mut()
-                        .is_some_and(|app| app.field_key(&msg))
-                }) {
-                    continue;
-                }
-                let _ = TranslateMessage(&msg);
-                DispatchMessageW(&msg);
-            }
-            let app = APP.with(|cell| cell.borrow_mut().take());
-            drop(app);
-            Ok(())
-        })();
+        let result = pump(mode, background, render_override);
         RoUninitialize();
         let _ = CloseHandle(mutex);
         result
+    }
+}
+// Create the window and run its message loop until the app quits.
+fn pump(mode: Mode, background: bool, render_override: Option<bool>) -> Outcome<()> {
+    unsafe {
+        let background = background && crate::interface::native().minimized;
+        let app = setup(mode, background, render_override)?;
+        let hwnd = app.hwnd;
+        APP.with(|cell| {
+            *cell.borrow_mut() = Some(app);
+        });
+        let _ = SetTimer(hwnd, PULSE, if background { 800 } else { 25 }, None);
+        if !background {
+            let _ = ShowWindow(hwnd, SW_SHOW);
+            let _ = UpdateWindow(hwnd);
+        }
+        let mut msg = MSG::default();
+        while GetMessageW(&mut msg, None, 0, 0).0 > 0 {
+            if APP.with(|cell| {
+                cell.borrow_mut()
+                    .as_mut()
+                    .is_some_and(|app| app.field_key(&msg))
+            }) {
+                continue;
+            }
+            let _ = TranslateMessage(&msg);
+            DispatchMessageW(&msg);
+        }
+        let app = APP.with(|cell| cell.borrow_mut().take());
+        drop(app);
+        Ok(())
     }
 }
 
@@ -1346,6 +1386,43 @@ mod tests {
                 assert!(scale <= dpi as f32 / 96.);
             }
         }
+    }
+
+    #[test]
+    fn the_interface_scale_sizes_the_window_and_the_layout_keeps_it() {
+        let mut borders = RECT::default();
+        unsafe {
+            let _ = AdjustWindowRectExForDpi(&mut borders, STYLE, false, WINDOW_EX_STYLE(0), 96);
+        }
+        let (bw, bh) = (borders.right - borders.left, borders.bottom - borders.top);
+        for percent in [90, 100, 110, 125] {
+            crate::interface::Preferences {
+                scale: percent,
+                ..Default::default()
+            }
+            .activate();
+            let wanted = percent as f32 / 100.;
+            for (right, bottom) in [(2560, 1400), (1280, 720)] {
+                let (width, height, scale) = fit(
+                    RECT {
+                        left: 0,
+                        top: 0,
+                        right,
+                        bottom,
+                    },
+                    96,
+                );
+                assert!(width <= right && height <= bottom, "{percent}% {right}x{bottom}");
+                // A window opened at this size draws the design at the chosen
+                // density, or at the largest one a small screen allows.
+                let expected = wanted.min(scale);
+                assert!((scale - expected).abs() < 0.01, "{percent}% {scale}");
+                let (_, drawn) =
+                    Layout::fit((width - bw) as f32, (height - bh) as f32, 96.);
+                assert!((drawn - expected).abs() < 0.01, "{percent}% drawn at {drawn}");
+            }
+        }
+        crate::interface::Preferences::default().activate();
     }
 
     #[test]
@@ -1649,10 +1726,49 @@ mod tests {
             assert!(PeekMessageW(&mut open, hwnd, OPEN, OPEN, PM_REMOVE).as_bool());
         }
         assert_eq!(open.message, OPEN);
+        // Setup's exit request quits even though closing normally hides to tray.
+        // PeekMessage reports WM_QUIT through the message, with a FALSE result.
+        send(EXIT, 0, 0);
+        let mut quit = false;
+        for _ in 0..64 {
+            let mut pending = MSG::default();
+            let available =
+                unsafe { PeekMessageW(&mut pending, None, 0, 0, PM_REMOVE) }.as_bool();
+            if pending.message == WM_QUIT {
+                quit = true;
+                break;
+            }
+            if !available {
+                break;
+            }
+            unsafe {
+                let _ = TranslateMessage(&pending);
+                DispatchMessageW(&pending);
+            }
+        }
+        assert!(quit);
+        APP.with(|s| assert!(s.borrow().as_ref().unwrap().hidden));
         drop(APP.with(|cell| cell.borrow_mut().take()));
         unsafe {
             RoUninitialize();
         }
         Ok(())
+    }
+
+    // Spawned by the setup test as a second process: a hidden preview window
+    // that stays open until setup asks it to exit.
+    #[test]
+    fn child_window_exits_when_setup_asks() -> Outcome<()> {
+        if std::env::var_os("KLYRA_SETUP_EXIT_CHILD").is_none() {
+            return Ok(());
+        }
+        unsafe {
+            RoInitialize(RO_INIT_SINGLETHREADED)?;
+        }
+        let result = pump(Mode::Preview, true, Some(true));
+        unsafe {
+            RoUninitialize();
+        }
+        result
     }
 }

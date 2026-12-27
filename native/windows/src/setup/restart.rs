@@ -1,7 +1,8 @@
-//! Graceful upgrades of this product only. Restart Manager receives a verified
-//! (PID, creation time) in this interactive session, never a file, service,
-//! wildcard or untrusted process name. No force flag is used.
+//! Graceful upgrades and removal of this product only. Restart Manager
+//! receives a verified (PID, creation time) in this interactive session, never
+//! a file, service, wildcard or untrusted process name. No force flag is used.
 use super::*;
+use std::time::{Duration, Instant};
 use windows::{
     core::PWSTR,
     Win32::System::{
@@ -167,6 +168,80 @@ pub(super) fn close_installed(exe: &Path) -> Outcome<()> {
     }
     Ok(())
 }
+
+struct Targets {
+    class: PCWSTR,
+    windows: Vec<HWND>,
+}
+unsafe extern "system" fn collect(hwnd: HWND, l: LPARAM) -> BOOL {
+    let targets = &mut *(l.0 as *mut Targets);
+    let mut name = [0u16; 96];
+    let length = GetClassNameW(hwnd, &mut name) as usize;
+    if length > 0 && name[..length] == *targets.class.as_wide() {
+        targets.windows.push(hwnd);
+    }
+    TRUE
+}
+// One window class whose owner's full image path matches, in this session
+// only. The calling process and other executables are never included.
+fn imaged_windows(class: PCWSTR, exe: &Path) -> Outcome<Vec<(NativeHandle, HWND)>> {
+    let mut targets = Targets {
+        class,
+        windows: vec![],
+    };
+    let mut session = 0;
+    unsafe {
+        EnumWindows(
+            Some(collect),
+            LPARAM(&mut targets as *mut Targets as isize),
+        )?;
+        ProcessIdToSessionId(std::process::id(), &mut session)?;
+    }
+    let (mut found, mut seen) = (vec![], vec![]);
+    for hwnd in targets.windows {
+        let mut pid = 0;
+        unsafe {
+            GetWindowThreadProcessId(hwnd, Some(&mut pid));
+        }
+        if pid == 0 || seen.contains(&pid) {
+            continue;
+        }
+        seen.push(pid);
+        if let Some((process, _)) = identity(pid, session, exe) {
+            found.push((process, hwnd));
+        }
+    }
+    Ok(found)
+}
+// Closing normally may only hide this app to its tray. Setup posts EXIT,
+// which saves and quits, then waits for each verified process. Nothing is
+// forced. The count of windows asked is returned for diagnostics.
+pub(crate) fn exit_windows(class: PCWSTR, exe: &Path) -> Outcome<usize> {
+    let found = imaged_windows(class, exe)?;
+    let mut asked = 0;
+    for (_, hwnd) in &found {
+        if unsafe { PostMessageW(*hwnd, crate::desktop::EXIT, WPARAM(0), LPARAM(0)) }.is_ok() {
+            asked += 1;
+        }
+    }
+    let deadline = Instant::now() + Duration::from_secs(5);
+    for (process, _) in &found {
+        let left = deadline.saturating_duration_since(Instant::now());
+        if left.is_zero()
+            || unsafe { WaitForSingleObject(process.0, left.as_millis() as u32) } != WAIT_OBJECT_0
+        {
+            return Err(crate::interface::label(
+                "Klyra 窗口未能退出，未做任何更改。请从托盘菜单选择「退出 Klyra」后重试。",
+                "The Klyra window did not close. Nothing was changed. Choose Quit Klyra in the tray menu, then retry.",
+            )
+            .into());
+        }
+    }
+    Ok(asked)
+}
+pub(super) fn exit_installed(exe: &Path) -> Outcome<()> {
+    exit_windows(crate::desktop::CLASS, exe).map(|_| ())
+}
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -180,6 +255,64 @@ mod tests {
             unsafe { ProcessIdToSessionId(std::process::id(), &mut session)? };
             assert!(identity(pid, session, &installed()?).is_none());
         }
+        Ok(())
+    }
+    struct Guard(std::process::Child);
+    impl Drop for Guard {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+    // Spawns this test binary with a fixed test name, as an argument list and
+    // without a shell. The child owns a hidden preview window until setup
+    // asks it to exit.
+    #[test]
+    fn the_exit_request_reaches_only_a_verified_window_and_waits_for_it() -> Outcome<()> {
+        use std::process::{Command, Stdio};
+        const CHILD: &str = "desktop::tests::child_window_exits_when_setup_asks";
+        let exe = env::current_exe()?;
+        // No process of this image owns the installed window class.
+        assert_eq!(exit_windows(crate::desktop::CLASS, &exe)?, 0);
+        assert!(imaged_windows(
+            crate::desktop::PREVIEW_CLASS,
+            &env::temp_dir().join("not-a-clevo-app.exe")
+        )?
+        .is_empty());
+        let mut command = Command::new(&exe);
+        command
+            .arg("--exact")
+            .arg(CHILD)
+            .env("KLYRA_SETUP_EXIT_CHILD", "1")
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        let mut child = Guard(command.spawn()?);
+        let started = Instant::now();
+        while imaged_windows(crate::desktop::PREVIEW_CLASS, &exe)?.len() != 1 {
+            if let Some(status) = child.0.try_wait()? {
+                return Err(format!("子进程提前退出：{status}").into());
+            }
+            if started.elapsed() > Duration::from_secs(30) {
+                return Err("子进程没有创建窗口".into());
+            }
+            std::thread::sleep(Duration::from_millis(40));
+        }
+        let began = Instant::now();
+        assert_eq!(exit_windows(crate::desktop::PREVIEW_CLASS, &exe)?, 1);
+        loop {
+            match child.0.try_wait()? {
+                Some(status) => {
+                    assert!(status.success(), "{status}");
+                    break;
+                }
+                None if began.elapsed() < Duration::from_secs(10) => {
+                    std::thread::sleep(Duration::from_millis(40))
+                }
+                None => panic!("收到退出请求的窗口没有退出"),
+            }
+        }
+        assert!(imaged_windows(crate::desktop::PREVIEW_CLASS, &exe)?.is_empty());
         Ok(())
     }
 }

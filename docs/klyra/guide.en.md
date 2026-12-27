@@ -4,7 +4,7 @@ Install the Control Center driver provided for your machine. Klyra supports a si
 
 ## First run
 
-Run KlyraSetup.exe. To try the interface without changing settings or hardware, run KlyraPreview.exe instead. Select English in Quick start or Settings. Choose a theme and place the navigation on the left or at the top.
+Run KlyraSetup.exe. To try the interface without changing settings or hardware, run KlyraPreview.exe instead. Select English in Quick start or Settings. Choose a theme and place the navigation on the left or at the top. Quick start also has the Start at sign-in switch; it is on after installation and can be turned off there or under Settings › Startup & tray.
 
 ![Appearance](images/english-Settings.png)
 

@@ -134,6 +134,7 @@ impl Desktop {
         if let Some(Overlay::Welcome(first)) = self.view.overlay {
             match a {
                 Action::Usage => self.view.welcome_usage = !self.view.welcome_usage,
+                Action::Startup if !self.view.temporary => self.toggle_startup(),
                 Action::Close | Action::Cancel | Action::Accept => {
                     if self.online.is_some()
                         && (first
@@ -242,6 +243,9 @@ impl Desktop {
             self.persist_interface();
             if !matches!(edit, crate::interface::Edit::Visual(_)) {
                 self.apply_appearance();
+            }
+            if matches!(edit, crate::interface::Edit::Scale(_)) {
+                self.zoom();
             }
             self.view.hover = None;
             self.view.focus = None;

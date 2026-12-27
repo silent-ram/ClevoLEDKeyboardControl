@@ -104,7 +104,7 @@ impl Overlay {
             }
             Self::Night { .. } => 334.,
             Self::Guide => 453.,
-            Self::Welcome(_) => 564.,
+            Self::Welcome(_) => 616.,
             Self::Privacy => 493.,
             Self::Licenses(..) => 649.,
         }
