@@ -1,0 +1,155 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath stroke='%2364dfcb' stroke-width='5' d='M5 11v10M16 3v26M27 8v16'/%3E%3C/svg%3E">
+<title>Klyra · @TITLE@逐帧分析</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#10151d;color:#edf3f8;font:15px/1.55 "Segoe UI","Microsoft YaHei UI",sans-serif;font-variant-numeric:tabular-nums}
+main{max-width:1090px;margin:auto;padding:5vh 30px}
+header,.row,.actions{display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap}
+header{margin-bottom:30px}
+h1,h2,p{margin:0} h1{font-size:26px;letter-spacing:-.5px} h2{font-size:17px;font-weight:600}
+p,small{color:#a0b1c2}small{font-size:13px}
+#panel{--rgb:#52d6ff;display:grid;place-items:center;position:relative;padding:25px 0;background:radial-gradient(ellipse at 50% 65%,color-mix(in srgb,var(--rgb) 22%,transparent),transparent 72%);overflow:hidden;border-radius:14px}
+#keys{width:min(540px,94%);display:grid;gap:3px;background:#080d14;padding:10px;border-radius:12px;box-shadow:0 3px 5px #070c15,0 9px 44px color-mix(in srgb,var(--rgb) 18%,#0c121b)}
+.line{display:flex;gap:3px}
+.key{flex:1;height:clamp(10px,3.1vw,26px);border-radius:3px;color:var(--rgb);background:linear-gradient(#222d39,#121921);border:1px solid color-mix(in srgb,var(--rgb) 68%,#202833);box-shadow:0 1px 4px -1px var(--rgb);display:grid;place-items:center;font-size:10px}
+.key:after{content:"";height:2px;width:18%;background:var(--rgb)}
+button{font:inherit;font-size:14px;cursor:pointer;background:#232e3c;border:none;color:#edf3f8;border-radius:7px;padding:9px 16px}
+button:hover{background:#354557}button:active{transform:translateY(1px)}
+button:focus-visible,input:focus-visible{outline:2px solid #92ffff;outline-offset:4px}
+#play{background:#64dfcb;color:#112522;min-width:90px;font-weight:600}
+#play:hover{background:#8cf3df}
+#time{font-size:24px;min-width:130px}
+#status{color:#aed7d3}#rgb{font-family:Consolas,monospace}
+canvas{width:100%;height:224px;display:block;touch-action:none;cursor:crosshair}
+input{width:100%;accent-color:#64dfcb;cursor:pointer}
+#chart{background:#151e28;border-radius:12px;padding:16px 18px;margin:16px 0 23px}
+#metrics{display:flex;flex-wrap:wrap;gap:16px 30px;padding:16px 0 24px}
+#metrics div{flex:1;min-width:86px}#metrics strong{display:block;font-size:19px;font-weight:500}
+#metrics small{display:block}
+footer{padding:14px 0;border-top:1px solid #293342;color:#a0b1c2;font-size:13px}
+@media(max-width:620px){main{padding:20px 15px}h1{font-size:22px}.actions{gap:7px}button{padding:9px 11px}.line,#keys{gap:2px}.key{border-radius:2px}#chart{padding:10px}#metrics{gap:12px}#metrics strong{font-size:16px}}
+</style>
+<main>
+<header><div><h1>@TITLE@</h1><p id="summary"></p></div><h2>Klyra　/　逐帧分析</h2></header>
+<div id="panel"><div id="keys" aria-label="单区键盘输出示意"></div></div>
+<div class="row"><div class="actions"><button id="play">播放</button><button id="prev">上一帧</button><button id="next">下一帧</button><button id="hit">下一起音</button></div><div class="actions"><span id="status"></span><span id="rgb"></span><strong id="time"></strong></div></div>
+<div id="local" hidden><input id="file" type="file" accept=".wav,audio/wav" hidden><button id="open">同步原始 WAV</button> <small id="result" role="status">在本地选择同一段音频，可听声对照</small></div>
+<div id="chart">
+<canvas aria-label="输入、分频、起音强度、阈值和亮度包络" id="plot"></canvas>
+<input id="seek" type="range" min="0" value="0" aria-label="逐帧定位">
+</div>
+<div class="row"><h2 id="frame"></h2><small id="mark"></small></div>
+<small id="treble"></small>
+<div id="metrics"></div>
+<footer id="note"></footer>
+</main>
+<script>
+"use strict";
+const data=[@DATA@],marks=@MARKS@,audio="@AUDIO@";
+const $=id=>document.getElementById(id);
+const duration=Math.max(1,data[data.length-1][0]),seek=$("seek"),plot=$("plot");
+const meter="@TITLE@"==="播放器电平";
+const states={Daily:"日常",Listening:"随声",Returning:"恢复中",Idle:"空闲",Off:"关闭",Focus:"专注"};
+const names=["输入电平","低频","中频","高频","起音强度","阈值","人声估计","亮度包络"];
+const colors=["#a0b1c2","#ff946e","#64dfcb","#c6a2ff","#f4c568","#bda487","#ffaad9","#fff"];
+let pos=0,running=false,clock,start,source,ctx,buf,nextFrame;
+seek.max=data.length-1;
+$("summary").textContent="@PLAYING@　"+(duration/1000).toFixed(2)+" 秒　"+data.length+" 帧　"+data.filter(d=>d[8]).length+" 次起音　"+data.filter(d=>d[16]).length+" 次改变灯光";
+$("mark").textContent=marks.length?"短竖线标注鼓点，圆点表示实际触发":"圆点表示实际触发，音源没有人工标注";
+$("note").textContent="用左右方向键步进，空格播放或暂停。画面按软件输出帧回放，未计入设备延迟。"+(audio?"练习音由程序合成，点击播放才会出声。":"本地音频未写入此页。")+(meter?"会话电平不含分频或人声数据。":"频段值为刷新区间内各分析窗的最大均方根。人声估计不代表识别结果。");
+$("local").hidden=!!audio||meter;
+$("local").style.marginTop=audio||meter?"0":"15px";
+$("open").onclick=()=>$("file").click();
+$("file").onchange=async()=>{
+ const file=$("file").files[0];if(!file)return;
+ stop();buf=null;$("result").textContent="正在读取音频…";$("play").disabled=true;
+ try{
+  ctx=ctx||new AudioContext();
+  const candidate=await ctx.decodeAudioData(await file.arrayBuffer());
+  if(Math.abs(candidate.duration*1000-duration)>25)throw new Error("音频时长不匹配，请选择生成报告时的 WAV 文件。");
+  buf=candidate;$("result").textContent="已在本地加载 "+file.name;
+ }catch(e){$("result").textContent=e.name==="Error"?e.message:"无法解码此音频，请选择原始 WAV 文件。"}
+ finally{$("play").disabled=false;$("file").value=""}
+};
+for(const [n,a,b] of [[17,1,1],[15,1,2.4],[15,1.6,1.8],[14,2,2.4],[13,2.5,3],[10,1.5,1.4]]){
+ const row=document.createElement("div");row.className="line";$("keys").append(row);
+ for(let i=0;i<n;i++){let key=document.createElement("div");key.className="key";key.style.flex=i===0?a:i===n-1?b:n===10&&i===3?6:1;row.append(key)}
+}
+const fields=[1,2,3,4,5,6,7,9].map((k,i)=>{
+ if(meter&&[2,3,4,7].includes(k))return null;
+ const div=document.createElement("div"),label=document.createElement("small"),v=document.createElement("strong");
+ label.textContent=names[i];label.style.color=colors[i];div.append(label,v);$("metrics").append(div);return v;
+});
+function locate(ms){
+ let l=0,r=data.length;while(l<r){let m=(l+r)>>1;if(data[m][0]<=ms)l=m+1;else r=m}return Math.max(0,l-1)
+}
+let backing;
+function build(){
+ const w=plot.clientWidth,h=plot.clientHeight,dpr=window.devicePixelRatio||1;
+ backing=document.createElement("canvas");backing.width=plot.width=w*dpr;backing.height=plot.height=h*dpr;
+ let c=backing.getContext("2d");c.scale(dpr,dpr);c.lineWidth=1.4;c.font="12px Segoe UI, Microsoft YaHei UI";c.fillStyle="#a0b1c2";
+ const x=ms=>ms/duration*w,labels=[meter?"电平":"频段","起音 / 阈值","包络"];
+ for(let i=0;i<3;i++){c.fillText(labels[i],2,14+i*68);c.fillStyle="#2a3847";c.fillRect(0,62+i*68,w,1);c.fillStyle="#a0b1c2"}
+ for(const k of meter?[1,5,6,9]:[2,3,4,5,6,9]){
+  const line=k<5?0:k<9?1:2;
+  const max=k===9?1:data.reduce((p,d)=>Math.max(p,d[k],line===1?d[5]:0),.04);
+  c.strokeStyle=colors[k===9?7:k-1];c.beginPath();c.setLineDash(k===6?[4,3]:[]);
+  for(const d of data)c.lineTo(x(d[0]),62+line*68-d[k]/max*43);c.stroke()
+ }
+ c.fillStyle="#647f8d";for(const m of marks)c.fillRect(x(m),91,1.3,39);
+ let last=0;
+ for(let i=0;i<data.length;i++){
+   const d=data[i],next=x(d[0]);
+   if(d[8]){c.fillStyle=!d[16]?"#738395":d[15]?"#dda2ff":"#f4c568";c.beginPath();c.arc(next,89,2.5,0,Math.PI*2);c.fill()}
+   c.fillStyle=data[Math.max(0,i-1)][10];c.fillRect(last,207,Math.max(next-last,1)+.4,10);last=next
+ }render(pos)
+}
+function render(n){
+ pos=Math.max(0,Math.min(data.length-1,n));seek.value=pos;const d=data[pos];
+ $("panel").style.setProperty("--rgb",d[10]);$("rgb").textContent=d[10].toUpperCase();
+ $("time").textContent=(d[0]/1000).toFixed(3)+" s";
+ $("status").textContent=states[d[11]]+(d[8]&&!d[16]?" · 起音未改变灯光":d[15]?" · 高频轻拍":d[8]?" · 起音":"");
+ $("treble").textContent=meter?"":"高频瞬态 "+d[13].toFixed(5)+"　独立阈值 "+d[14].toFixed(5)+"　紫点表示独立高频检测触发";
+ $("frame").textContent="第 "+(pos+1)+" 帧"+(d[12]>0?"　"+d[12].toFixed(1)+" Hz":"");
+ fields.forEach((v,i)=>{if(v)v.textContent=d[i===7?9:i+1].toFixed(4)});
+ const c=plot.getContext("2d");c.drawImage(backing,0,0);c.fillStyle="#dff8f4";c.fillRect(d[0]/duration*(plot.width-2),0,2*devicePixelRatio,plot.height)
+}
+function stop(){
+ running=false;cancelAnimationFrame(nextFrame);if(source){source.stop();source=null}$("play").textContent="播放"
+}
+function go(n){stop();render(n)}
+function update(){
+ if(!running)return;
+ const ms=start+clock();
+ if(ms>=duration){go(data.length-1);return}
+ const n=locate(ms);if(n!==pos)render(n);nextFrame=requestAnimationFrame(update)
+}
+function toggle(){
+ if(running){stop();return}
+ if(pos===data.length-1)render(0);
+ start=pos===0?0:data[pos][0];
+ if(audio||buf){
+  if(!ctx){ctx=new AudioContext();buf=ctx.createBuffer(1,audio.length/4,48000);
+    const raw=buf.getChannelData(0);for(let i=0;i<raw.length;i++)raw[i]=(parseInt(audio.substring(i*4,i*4+4),16)<<16>>16)/32768}
+  ctx.resume();source=ctx.createBufferSource();source.buffer=buf;const gain=ctx.createGain();gain.gain.value=.42;
+  source.connect(gain);gain.connect(ctx.destination);let then=ctx.currentTime;
+  source.start(then,start/1000);clock=()=>1000*(ctx.currentTime-then)
+ }else{let then=performance.now();clock=()=>performance.now()-then}
+ running=true;$("play").textContent="暂停";update()
+}
+$("play").onclick=toggle;$("prev").onclick=()=>go(pos-1);$("next").onclick=()=>go(pos+1);
+$("hit").onclick=()=>{const i=data.findIndex((d,n)=>n>pos&&d[8]);go(i<0?Math.max(0,data.findIndex(d=>d[8])):i)};
+$("hit").disabled=!data.some(d=>d[8]);
+seek.oninput=()=>go(+seek.value);
+function move(e){
+ const r=plot.getBoundingClientRect();go(locate((e.clientX-r.left)/r.width*duration))
+}
+plot.onpointerdown=e=>{plot.setPointerCapture(e.pointerId);move(e)};plot.onpointermove=e=>{if(plot.hasPointerCapture(e.pointerId))move(e)};
+window.onkeydown=e=>{if(e.target===seek)return;if(e.key==="ArrowLeft"||e.key==="ArrowRight"){e.preventDefault();go(pos+(e.key==="ArrowRight"?1:-1))}if(e.code==="Space"&&e.target.tagName!=="BUTTON"){e.preventDefault();toggle()}};
+window.onresize=build;build();
+</script>
+</html>

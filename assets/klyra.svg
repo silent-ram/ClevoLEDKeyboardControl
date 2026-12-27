@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
+<defs><linearGradient id="Cg" x2="100%" y2="100%"><stop offset="0" stop-color="#272739"/><stop offset="1" stop-color="#141420"/></linearGradient><linearGradient id="Cl" x2="0%" y2="100%"><stop offset="0" stop-color="#80ffde"/><stop offset="1" stop-color="#5acde9"/></linearGradient><linearGradient id="Cu" x2="100%" y2="100%"><stop offset="0" stop-color="#80d0ff"/><stop offset="1" stop-color="#8b7efa"/></linearGradient><linearGradient id="Cd" x2="100%" y2="100%"><stop offset="0" stop-color="#ae7bfc"/><stop offset="1" stop-color="#ff7cad"/></linearGradient></defs>
+<rect x="8" y="8" width="240" height="240" rx="60" fill="url(#Cg)" stroke="#49475b" stroke-width="3"/>
+<g transform="translate(14 0) skewX(-6)">
+<rect x="51" y="47" width="37" height="164" rx="18.5" fill="url(#Cl)"/>
+<path d="M105 108 166 50a20 20 0 0 1 28 29l-62 59a20 20 0 0 1-27-30Z" fill="url(#Cu)"/>
+<path d="m109 152 23-23 65 49a19 19 0 1 1-24 30l-61-48Z" fill="url(#Cd)"/>
+<circle cx="119" cy="124" r="20" fill="#e3e5ff"/></g>
+</svg>

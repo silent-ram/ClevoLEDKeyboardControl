@@ -1,0 +1,16 @@
+[package]
+name = "clevo-engine"
+version = "0.1.0"
+edition = "2021"
+publish = false
+license = "GPL-3.0-only"
+repository = "https://github.com/silent-ram/Klyra"
+
+[lib]
+name = "clevo_engine"
+path = "native/lib.rs"
+crate-type = ["cdylib", "rlib"]
+
+[profile.release]
+lto = "thin"
+strip = "symbols"

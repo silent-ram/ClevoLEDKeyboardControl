@@ -1,0 +1,24 @@
+Klyra  ·  Windows x64
+
+首次使用
+
+1. 运行 KlyraSetup.exe，确认 Windows 管理员授权。已装经典版时选「保留设置并升级」。
+2. 在「灯效」选日常灯光。想让颜色一直渐变，就选「流彩渐变」，点下面的配色条选色谱。
+3. 点首页标题旁的音源选应用，打开顶部音乐模式。无声多久后切回日常灯效由首页右侧控制。
+
+试用可以直接打开 KlyraPreview.exe。它不更改硬件、个人配置或登录启动项，也不发送统计。
+
+常用操作
+
+拖动首页左下角波形看历史，右侧键盘始终显示实时灯光。音乐页可以进入「预览与调校」。
+设好后按 Ctrl + S 保存搭配。Ctrl + Z 撤销，Ctrl + Y 重做。
+设置页面可以上下滚动。Home 回到顶部，End 滚到软件更新。
+首次引导和「设置 → 数据与隐私」都有使用统计开关。
+安装版默认关闭窗口后收起到托盘。右击托盘图标选「退出 Klyra」可完全退出。
+
+设备要求
+
+需要兼容的 Clevo 单区 RGB 键盘和机型对应的 Control Center。本包不附带厂商驱动。
+安装日志位于 %LOCALAPPDATA%\Klyra\setup.log。
+
+详细说明见 guide.md，迁移范围见 migration.md。English instructions are in guide.en.md.

@@ -1,0 +1,62 @@
+Klyra
+=====
+
+Klyra is the Rust successor to ClevoLEDKeyboardControl, maintained by
+silent-ram. Distributed under GNU GPL version 3. See LICENSE for the
+full terms, warranty disclaimer and redistribution rights.
+
+2026-12-27  The native Windows app, engine, installer, tests and guides
+were separated into the Klyra repository. Revised the Windows identity,
+lighting previews, user data locations and update paths. The service
+and configuration migration remain compatible with existing installs.
+
+Prior copyright and modification notices
+---------------------------------------
+
+ClevoLEDKeyboardControl
+=======================
+
+ClevoLEDKeyboardControl is a fork of ClevoRGBControl (https://github.com/xuha233/ClevoRGBControl),
+which itself was inspired by moshuiD/Colorful-Keyborad-Led-Color-Setting
+(https://github.com/moshuiD/Colorful-Keyborad-Led-Color-Setting).
+
+The original work is Copyright (C) the ClevoRGBControl authors, licensed under
+the GNU General Public License v3.0. The full text of the license is preserved
+in the LICENSE file at the root of this repository.
+
+Modifications in this fork
+--------------------------
+In accordance with GPL-3.0 section 5(a), the following modifications have been
+made to the original work:
+
+- 2026-06-10: Forked from xuha233/ClevoRGBControl @ commit 90d2438
+  ("Clean repository metadata"). Renamed product to "ClevoLEDKeyboardControl"
+  across user-facing strings, installer paths, Windows service name, registry
+  keys, scripts, release notes and update-check endpoints. Removed the bundled
+  proprietary driver asset (assets/driver/InsydeDCHU.dll) from the repository
+  and documented how end users obtain it from the OEM Control Center software.
+  Legacy service names "ClevoRGBControlService" and "ColorfulLedKeyboardService"
+  are still recognized by the installer for clean upgrades.
+
+- 2026-12-23: Added the Clevo Flow native Rust Windows application, audio
+  and scene controller, per-user settings, keyboard service, installer and
+  offline frame analysis. The original WPF distribution remains available.
+
+- 2026-12-27  Renamed the native desktop application to Klyra. Added a
+  shared palette library, audio source and tuning controls, a Rust-specific
+  update channel and optional installation statistics.
+
+- 2026-12-27  Klyra 4.0 preview adds language and theme preferences,
+  a unified settings page, per-effect color sequences, gradient previews,
+  a guided Classic-to-Klyra upgrade and channel-aware update checks.
+  Copyright in the original work remains with its respective authors.
+
+Further modifications by downstream maintainers should be appended below with
+a date and a short description of the change.
+
+Third-party components
+----------------------
+- InsydeDCHU.dll: proprietary keyboard driver shipped by Clevo / Insyde as part
+  of the OEM Control Center software. It is NOT distributed with this
+  repository and is NOT covered by the GPL-3.0 license of this project. End
+  users must obtain it from their OEM-provided Control Center installation.

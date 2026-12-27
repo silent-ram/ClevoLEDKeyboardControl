@@ -1,0 +1,31 @@
+#pragma code_page(65001)
+1 ICON "@ICON@"
+1 24 "@MANIFEST@"
+
+1 VERSIONINFO
+FILEVERSION @FILE_PARTS@
+PRODUCTVERSION @FILE_PARTS@
+FILEFLAGSMASK 0x3fL
+FILEFLAGS @FLAGS@
+FILEOS 0x40004L
+FILETYPE 0x1L
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "080404B0"
+        BEGIN
+            VALUE "CompanyName", "Klyra contributors\0"
+            VALUE "FileDescription", "Klyra\0"
+            VALUE "FileVersion", "@FILE_VERSION@\0"
+            VALUE "InternalName", "Klyra\0"
+            VALUE "LegalCopyright", "GPL-3.0\0"
+            VALUE "OriginalFilename", "Klyra.exe\0"
+            VALUE "ProductName", "Klyra\0"
+            VALUE "ProductVersion", "@VERSION@\0"
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x0804, 1200
+    END
+END
