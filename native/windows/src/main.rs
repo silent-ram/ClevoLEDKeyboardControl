@@ -458,7 +458,11 @@ fn main() {
         )
     };
     if let Err(e) = result {
-        if !check && !has("--service") && !args.iter().any(|s| s.starts_with("--progress=")) {
+        if !check
+            && !has("--service")
+            && !has("--confirmed-update")
+            && !args.iter().any(|s| s.starts_with("--progress="))
+        {
             show(&e.to_string());
         }
         std::process::exit(1)

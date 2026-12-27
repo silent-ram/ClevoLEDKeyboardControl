@@ -44,6 +44,7 @@ if (Test-Path -LiteralPath $exe -PathType Leaf) {
     $check = Start-Process -FilePath $exe -ArgumentList '--check' -WindowStyle Hidden -Wait -PassThru
     Test-FlowCondition ($check.ExitCode -eq 0) '安装目录中的程序通过只读自检'
     $remove = Get-ItemProperty -LiteralPath 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\ClevoLightingFlow' -ErrorAction SilentlyContinue
+    Test-FlowCondition ($remove.InstallLocation -eq $root) '安装目录登记为 Klyra'
     Test-FlowCondition ($remove.DisplayIcon -eq $exe) '卸载入口使用新版图标'
     Test-FlowCondition ($remove.DisplayName -eq 'Klyra' -and $remove.DisplayVersion -eq $version -and $remove.UninstallString -eq ('"' + $exe + '" --uninstall')) 'Windows 卸载信息与程序版本一致'
     $shortcut = Join-Path ([Environment]::GetFolderPath('CommonPrograms')) 'Klyra.lnk'

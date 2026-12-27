@@ -923,6 +923,68 @@ fn confirmed_cache_path(exe: &Path, root: &Path) -> bool {
         .join("KlyraSetup.exe");
     exe.as_os_str().eq_ignore_ascii_case(expected.as_os_str())
 }
+
+// Open the installed desktop in the signed-in user's Explorer context.
+// Launching as a direct child can inherit the caller's private AppData
+// overlay, or an elevated user profile. Never pass a caller-supplied path.
+fn with_desktop_shell(f: impl FnOnce(&IShellDispatch2) -> Outcome<()>) -> Outcome<()> {
+    use windows::core::VARIANT;
+    unsafe {
+        CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE).ok()?;
+        let result = (|| -> Outcome<()> {
+            let windows: IShellWindows =
+                CoCreateInstance(&ShellWindows, None, CLSCTX_LOCAL_SERVER)?;
+            let empty = VARIANT::default();
+            let desktop =
+                windows.FindWindowSW(&empty, &empty, SWC_DESKTOP, &mut 0, SWFO_NEEDDISPATCH)?;
+            let provider: IServiceProvider = desktop.cast()?;
+            let browser: IShellBrowser = provider.QueryService(&SID_STopLevelBrowser)?;
+            let view = browser.QueryActiveShellView()?;
+            let background: IDispatch = view.GetItemObject(SVGIO_BACKGROUND)?;
+            let folder: IShellFolderViewDual = background.cast()?;
+            let shell: IShellDispatch2 = folder.Application()?.cast()?;
+            f(&shell)
+        })();
+        CoUninitialize();
+        result
+    }
+}
+fn reopen() -> Outcome<()> {
+    use windows::core::{BSTR, VARIANT};
+    let exe = installed()?;
+    ensure_plain(&exe)?;
+    if !exe.is_file() {
+        return Err("找不到已安装的 Klyra。".into());
+    }
+    let opened = with_desktop_shell(|shell| {
+        let file = BSTR::from(exe.to_string_lossy().as_ref());
+        let dir = VARIANT::from(install_root()?.to_string_lossy().as_ref());
+        let empty = VARIANT::default();
+        unsafe {
+            shell.ShellExecute(
+                &file,
+                &empty,
+                &dir,
+                &VARIANT::from("open"),
+                &VARIANT::from(1i32),
+            )?;
+        }
+        Ok(())
+    });
+    if opened.is_err() {
+        let here = env::current_exe()?;
+        if unsafe { IsUserAnAdmin().as_bool() } || wizard::shell_path(&here.canonicalize()?) != here
+        {
+            return Err(crate::interface::label(
+                "安装已完成。请从开始菜单打开 Klyra。",
+                "Installation complete. Open Klyra from Start.",
+            )
+            .into());
+        }
+        Command::new(exe).current_dir(install_root()?).spawn()?;
+    }
+    Ok(())
+}
 pub fn prompt(remove: bool, confirmed: bool) -> Outcome<()> {
     let root = install_root()?;
     let earlier = has_earlier_installation(&root);
@@ -945,7 +1007,11 @@ pub fn prompt(remove: bool, confirmed: bool) -> Outcome<()> {
             confirmed_cache_path(&path, &dir)
                 || confirmed_cache_path(&path, &crate::data_paths::old_root(&dir))
         };
-    if !wizard::run(remove, upgrade, replace, app_confirmed)? {
+    let operation = wizard::run(remove, upgrade, replace, app_confirmed);
+    if let Err(e) = &operation {
+        record_result(remove, &Err(format!("安装助手未完成。{e}").into()));
+    }
+    if !operation? {
         if app_confirmed {
             std::process::exit(ERROR_CANCELLED.0 as i32);
         }
@@ -954,7 +1020,7 @@ pub fn prompt(remove: bool, confirmed: bool) -> Outcome<()> {
     let prefs = update_user(remove, upgrade, classic_start);
     let links = sync_user_links(remove);
     if !remove {
-        Command::new(installed()?).spawn()?;
+        reopen()?;
     }
     if let Err(e) = prefs.and(links) {
         return Err(format!(
@@ -978,6 +1044,11 @@ pub fn probe() -> Outcome<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    #[ignore = "Requires an interactive Explorer desktop. Does not start any program."]
+    fn can_resolve_signed_in_desktop_without_starting_an_app() -> Outcome<()> {
+        with_desktop_shell(|_| Ok(()))
+    }
     #[test]
     fn only_exact_installed_commands_can_migrate() -> Outcome<()> {
         let dir = Path::new(r"C:\Program Files\Klyra");

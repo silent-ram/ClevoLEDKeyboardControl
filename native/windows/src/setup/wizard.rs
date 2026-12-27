@@ -118,8 +118,60 @@ impl Operation {
         }
     }
 }
+// ShellExecute runs in a different context. The visible LocalAppData path
+// can be an overlay provided by the original launcher's app package. Resolve
+// the existing image before UAC; do not construct a path from a package name.
+pub(super) fn shell_path(path: &Path) -> PathBuf {
+    use std::path::{Component, Prefix};
+    let mut parts = path.components();
+    let Some(Component::Prefix(prefix)) = parts.next() else {
+        return path.to_owned();
+    };
+    let mut normal = match prefix.kind() {
+        Prefix::VerbatimDisk(letter) => PathBuf::from(format!("{}:\\", letter as char)),
+        Prefix::VerbatimUNC(server, share) => {
+            let mut unc = std::ffi::OsString::from(r"\\");
+            unc.push(server);
+            unc.push(r"\");
+            unc.push(share);
+            PathBuf::from(unc)
+        }
+        _ => return path.to_owned(),
+    };
+    for part in parts {
+        if let Component::Normal(name) = part {
+            normal.push(name);
+        }
+    }
+    normal
+}
+fn launch_paths(exe: &Path, system: &Path) -> io::Result<(HSTRING, HSTRING)> {
+    if !exe.is_absolute()
+        || !system.is_absolute()
+        || !fs::metadata(exe)?.is_file()
+        || !fs::metadata(system)?.is_dir()
+    {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "Invalid installer or working directory",
+        ));
+    }
+    let resolved = shell_path(&fs::canonicalize(exe)?);
+    if !resolved.is_absolute() || !fs::metadata(&resolved)?.is_file() {
+        return Err(io::Error::new(
+            io::ErrorKind::NotFound,
+            "Cannot locate the current installer image",
+        ));
+    }
+    Ok((
+        HSTRING::from(resolved.as_os_str()),
+        HSTRING::from(system.as_os_str()),
+    ))
+}
 fn launch(hwnd: HWND, mode: Operation) -> Outcome<Option<Job>> {
-    let file = HSTRING::from(env::current_exe()?.as_os_str());
+    // Never inherit a removed update directory, a mapped drive or the
+    // caller's current directory across elevation. Keep Windows' UAC prompt.
+    let (file, working) = launch_paths(&env::current_exe()?, &known(&FOLDERID_System)?)?;
     let op = match mode {
         Operation::Remove => "--apply-remove",
         Operation::Replace => "--apply-install --replace-classic",
@@ -137,18 +189,28 @@ fn launch(hwnd: HWND, mode: Operation) -> Outcome<Option<Job>> {
         let mut run = SHELLEXECUTEINFOW {
             cbSize: size_of::<SHELLEXECUTEINFOW>() as u32,
             hwnd,
-            fMask: SEE_MASK_NOCLOSEPROCESS | SEE_MASK_NOASYNC,
+            fMask: SEE_MASK_NOCLOSEPROCESS
+                | SEE_MASK_NOASYNC
+                | SEE_MASK_FLAG_NO_UI
+                | SEE_MASK_UNICODE,
             lpVerb: w!("runas"),
             lpFile: PCWSTR(file.as_ptr()),
+            lpDirectory: PCWSTR(working.as_ptr()),
             lpParameters: PCWSTR(params.as_ptr()),
             nShow: SW_HIDE.0,
             ..Default::default()
         };
-        if let Err(e) = ShellExecuteExW(&mut run) {
+        CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE).ok()?;
+        let result = ShellExecuteExW(&mut run);
+        CoUninitialize();
+        if let Err(e) = result {
             if e.code() == ERROR_CANCELLED.to_hresult() {
                 return Ok(None);
             }
             return Err(e.into());
+        }
+        if run.hProcess.is_invalid() {
+            return Err("Windows 未返回安装进程。".into());
         }
         Ok(Some(Job {
             process: Owned(run.hProcess),
@@ -580,10 +642,14 @@ pub(super) fn run(remove: bool, upgrade: bool, replace: bool, confirmed: bool) -
                                     std::process::exit(ERROR_CANCELLED.0 as i32)
                                 }
                                 Ok(None) => panel.state = State::Ready,
-                                Err(_) => {
+                                Err(e) => {
+                                    record_result(
+                                        remove,
+                                        &Err(format!("启动安装助手失败。{e}").into()),
+                                    );
                                     panel.state = State::Error(t(
-                                        "无法请求管理员授权，请重新打开安装程序。",
-                                        "Could not request administrator access. Reopen setup.",
+                                        "无法启动安装助手，请查看 Klyra 文件夹中的 setup.log。",
+                                        "Cannot launch setup. See setup.log in the Klyra data folder.",
                                     ))
                                 }
                             }
@@ -611,6 +677,42 @@ pub(super) fn run(remove: bool, upgrade: bool, replace: bool, confirmed: bool) -
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn physical_shell_paths_keep_unicode_and_never_hardcode_a_package_name() {
+        assert_eq!(
+            shell_path(Path::new(
+                r"\\?\C:\Users\Test Name\AppData\Local\Packages\宿主\LocalCache\Local\Klyra\KlyraSetup.exe"
+            )),
+            Path::new(
+                r"C:\Users\Test Name\AppData\Local\Packages\宿主\LocalCache\Local\Klyra\KlyraSetup.exe"
+            )
+        );
+        assert_eq!(
+            shell_path(Path::new(r"\\?\UNC\server\share\folder\KlyraSetup.exe")),
+            Path::new(r"\\server\share\folder\KlyraSetup.exe")
+        );
+        assert_eq!(
+            shell_path(Path::new(r"D:\build\KlyraSetup.exe")),
+            Path::new(r"D:\build\KlyraSetup.exe")
+        );
+    }
+    #[test]
+    fn helper_uses_an_existing_absolute_directory_with_no_dependency_on_the_parent() -> Outcome<()>
+    {
+        let file = env::current_exe()?;
+        let dir = known(&FOLDERID_System)?;
+        let (exe, work) = launch_paths(&file, &dir)?;
+        assert_eq!(
+            fs::canonicalize(exe.to_os_string())?,
+            fs::canonicalize(&file)?
+        );
+        assert_eq!(work.to_os_string(), dir.as_os_str());
+        assert!(launch_paths(Path::new("KlyraSetup.exe"), &dir).is_err());
+        assert!(launch_paths(&file, Path::new(".")).is_err());
+        assert!(launch_paths(&file, &file).is_err());
+        assert!(launch_paths(&file.with_file_name("missing-setup-file-test.exe"), &dir).is_err());
+        Ok(())
+    }
     #[test]
     fn classic_replacement_is_a_single_ordered_flow() -> Outcome<()> {
         let op = Operation::choose(false, true, true);
